@@ -1,13 +1,17 @@
 # CI/CD Pipeline Library
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A curated, copy-paste-ready library of CI/CD pipeline definitions for the
 five most common tools - **Jenkins, GitHub Actions, GitLab CI, Azure
 Pipelines and CircleCI** - organized the same way for every tool so you can
 find what you need and jump between tools without re-learning the layout.
 
 ```
-ci-cd-library/
+cicd-pipeline-libraries/
 ├── README.md            <- you are here (tool comparison + concept mapping)
+├── LICENSE              MIT license
+├── CONTRIBUTING.md      conventions + checklist for extending the library
 ├── jenkins/             Declarative Pipeline (Jenkinsfile) + shared library
 ├── github-actions/      workflows (.github/workflows/*.yml)
 ├── gitlab-ci/           pipelines (.gitlab-ci.yml)
@@ -184,3 +188,17 @@ another.
   mirror each other on purpose.
 - Keep your customized copies in your own git repo so improvements are
   versioned like code.
+
+---
+
+## Contributing
+
+Want to add a pipeline file or a whole new tool folder? Read
+[`CONTRIBUTING.md`](CONTRIBUTING.md) - it defines the header format,
+naming, ground rules, the documentation checklist, and which index tables
+need a new row when you add something.
+
+## License
+
+MIT - see [`LICENSE`](LICENSE). Free to use, modify and share, including
+commercially; just keep the copyright notice.
