@@ -1,0 +1,55 @@
+# =============================================================================
+# FILE    : 08-notifications/slack-notify.yml
+# PURPOSE : Post the pipeline result to Slack - success or failure - with a
+#           link back to the run.
+# USE FOR : Any repo where the team needs a chat notification per run.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# PREREQUISITES:
+#   - Secret variable SLACK_WEBHOOK_URL (Pipelines -> Library variable group
+#     or per-pipeline variable, marked secret).
+#   - Create the webhook in Slack: Apps -> Incoming Webhooks.
+# KEY IDEAS:
+#   - A notify job with `dependsOn: Test` and `condition: always()` runs no
+#     matter how the tested job ended.
+#   - `$[ dependencies.Test.result ]` is the runtime result string
+#     ("Succeeded", "Failed", "SucceededWithIssues", "Skipped", "Canceled").
+#   - The webhook URL is a secret -> map it through `env:`.
+# =============================================================================
+name: Pipeline with Slack Notify
+
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+jobs:
+  - job: test
+    displayName: 'Build and test'
+    steps:
+      - task: NodeTool@0
+        inputs:
+          versionSpec: '20.x'
+      - bash: |
+          npm ci
+          npm test
+        displayName: 'Test'
+
+  - job: notify
+    displayName: 'Notify Slack'
+    dependsOn: test
+    condition: always()
+    variables:
+      testResult: $[ dependencies.test.result ]
+    steps:
+      - bash: |
+          if [ "$TEST_RESULT" = "Succeeded" ]; then COLOR="#36a64f"; else COLOR="#cf222e"; fi
+          RUN_URL="$(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
+          TEXT="Pipeline *$(Build.DefinitionName)* for \`$(Build.SourceBranchName)\` *$TEST_RESULT* - <$RUN_URL|open run>"
+          PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"%s"}]}' "$COLOR" "$TEXT")
+          curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+        displayName: 'Send Slack message'
+        env:
+          TEST_RESULT: $(testResult)
+          SLACK_WEBHOOK_URL: $(SLACK_WEBHOOK_URL)

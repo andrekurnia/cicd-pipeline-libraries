@@ -1,0 +1,82 @@
+# =============================================================================
+# FILE    : 02-languages/java-maven.yml
+# PURPOSE : Java CI pipeline with Maven: test -> package (jar) -> publish.
+# USE FOR : Spring Boot / plain Java projects built with Maven.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# FEATURES: .m2/repository cache, parallel test job, JUnit report from surefire,
+#           jar artifact, optional deploy to GitLab Package Registry (Maven).
+# =============================================================================
+stages:
+  - test
+  - build
+
+default:
+  image: maven:3.9-eclipse-temurin-21
+  before_script:
+    - java -version && mvn -version
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  MAVEN_CLI_OPTS: "-B --no-transfer-progress"
+
+cache:
+  key:
+    files:
+      - pom.xml
+  paths:
+    - .m2/repository/
+
+mvn-test:
+  stage: test
+  script:
+    - mvn $MAVEN_CLI_OPTS test
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - target/surefire-reports/
+    reports:
+      junit:
+        - target/surefire-reports/TEST-*.xml
+
+mvn-package:
+  stage: build
+  needs: [mvn-test]
+  script:
+    - mvn $MAVEN_CLI_OPTS -DskipTests package
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - target/*.jar
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+# Optional: publish to the GitLab Maven Package Registry on tags.
+# Uses the job's CI_JOB_TOKEN via a Job-Token header in a generated settings.xml
+# (the method documented by GitLab for Maven + CI_JOB_TOKEN).
+mvn-deploy:
+  stage: build
+  needs: [mvn-package]
+  variables:
+    MAVEN_REPO_URL: "https://$CI_SERVER_HOST/api/v4/projects/$CI_PROJECT_ID/packages/maven"
+  script:
+    - |
+      cat > settings.xml <<EOF
+      <settings>
+        <servers>
+          <server>
+            <id>gitlab-maven</id>
+            <configuration>
+              <httpHeaders>
+                <property><name>Job-Token</name><value>${CI_JOB_TOKEN}</value></property>
+              </httpHeaders>
+            </configuration>
+          </server>
+        </servers>
+      </settings>
+      EOF
+    - mvn $MAVEN_CLI_OPTS -s settings.xml -DskipTests deploy
+        -DaltDeploymentRepository="gitlab-maven::${MAVEN_REPO_URL}"
+  rules:
+    - if: $CI_COMMIT_TAG

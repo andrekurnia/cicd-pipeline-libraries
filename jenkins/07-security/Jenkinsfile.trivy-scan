@@ -1,0 +1,57 @@
+// =============================================================================
+// FILE:    Jenkinsfile.trivy-scan
+// PURPOSE: Scans the repository for vulnerable dependencies, committed
+//          secrets and misconfigurations using Trivy, publishes results to
+//          Jenkins (Warnings NG SARIF view) and fails on HIGH/CRITICAL.
+// STAGES:  Trivy Scan
+// PLUGINS: Pipeline Aggregate, Warnings Next Generation (recordIssues/sarif),
+//          Workspace Cleanup.
+// PREREQUISITES:
+//   - Docker on the agent (Trivy runs as a throwaway container - nothing
+//     is installed on the agent).
+//   - Image tag aquasec/trivy is pinned for reproducibility; bump as needed.
+//   - Trivy DB is downloaded on every run (a few seconds). For air-gapped
+//     setups point TRIVY_* env vars at a cached DB / mirror.
+// NOTE:    The scan writes trivy-fs.sarif into the workspace (mounted at
+//          /src) BEFORE --exit-code 1 makes the step fail, so the report is
+//          still published by post { always }.
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    stages {
+        stage('Trivy Scan') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v "$WORKSPACE:/src" \
+                        aquasec/trivy:0.55.0 fs \
+                            --scanners vuln,secret \
+                            --severity HIGH,CRITICAL \
+                            --format sarif \
+                            --output /src/trivy-fs.sarif \
+                            --exit-code 1 \
+                            /src
+                '''
+            }
+            post {
+                always {
+                    // Warnings NG parses the SARIF file into the build's report page.
+                    recordIssues tools: [sarif(pattern: 'trivy-fs.sarif')], enabledForFailure: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Trivy found HIGH/CRITICAL issues or the scan errored.' }
+        always  { cleanWs() }
+    }
+}

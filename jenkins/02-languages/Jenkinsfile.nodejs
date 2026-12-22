@@ -1,0 +1,73 @@
+// =============================================================================
+// FILE:    Jenkinsfile.nodejs
+// PURPOSE: CI pipeline for a Node.js project, executed inside the official
+//          node Docker image (no Node install needed on the Jenkins agent).
+// STAGES:  Install -> Lint -> Test -> Build
+// PLUGINS: Pipeline Aggregate, Docker Pipeline (for `agent { docker }`),
+//          JUnit (bundled), Workspace Cleanup.
+// BEFORE YOU RUN:
+//   - The agent must have Docker installed and the `jenkins` user able to
+//     talk to the Docker daemon.
+//   - Adjust the image tag (node:20-alpine), npm scripts and artifact paths.
+//   - `npm ci` requires a committed package-lock.json.
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'node:20-alpine'
+            args '-u root:root'      // avoids permission issues writing to workspace
+        }
+    }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    environment {
+        CI       = 'true'     // makes most JS tools non-interactive
+        NODE_ENV = 'test'
+    }
+
+    stages {
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+
+        stage('Lint') {
+            steps {
+                sh 'npm run lint'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                // Adjust the reporter flags to your test framework so JUnit XML
+                // is produced (e.g. jest-junit, mocha-junit-reporter, etc.).
+                sh 'npm test'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh 'npm run build'
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Node.js pipeline failed - see console output.' }
+        always  { cleanWs() }
+    }
+}

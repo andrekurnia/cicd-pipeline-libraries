@@ -1,0 +1,53 @@
+// =============================================================================
+// FILE:    Jenkinsfile.using-shared-library
+// PURPOSE: Shows how a Jenkinsfile consumes a Jenkins Shared Library:
+//          the @Library annotation loads the library, and its global
+//          variables (vars/*.groovy) become callable like built-in steps.
+// STAGES:  Build -> Test
+// PLUGINS: Pipeline Aggregate + a Shared Library configured in
+//          Manage Jenkins -> System -> Global Pipeline Libraries.
+// LIBRARY SETUP (see ../10-shared-library/README.md):
+//   - Library name: company-ci-lib  (must match @Library below)
+//   - This file calls notifySlack(...), defined in
+//     10-shared-library/vars/notifySlack.groovy
+// SYNTAX NOTES:
+//   - `@Library('company-ci-lib') _` : the underscore is required - the
+//     annotation must attach to something, `_` is a throwaway placeholder.
+//   - Pin a version: @Library('company-ci-lib@v1.2.0') _ (branch, tag or commit)
+//   - Without a version, the job's "Default version" of the library is used.
+// =============================================================================
+
+@Library('company-ci-lib') _
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        timestamps()
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+    }
+
+    post {
+        success {
+            // Global variable from vars/notifySlack.groovy (Map-style args)
+            notifySlack channel: '#releases', status: 'SUCCESS'
+        }
+        failure {
+            notifySlack channel: '#ci-builds', status: 'FAILURE'
+        }
+    }
+}

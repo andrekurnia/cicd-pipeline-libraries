@@ -1,0 +1,53 @@
+# =============================================================================
+# FILE    : 03-docker/services-integration-test.yml
+# PURPOSE : Run integration tests against real Postgres and Redis containers
+#           started by GitLab as `services:` next to the job.
+# USE FOR : Any test suite that needs a database / cache / queue.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# HOW IT WORKS:
+#   - Each service starts a container on the same Docker network as the job.
+#   - The job reaches them by the alias hostname: `postgres`, `redis`.
+#   - Credentials for the service come from CI/CD variables of the SAME NAME
+#     the official images read (POSTGRES_DB/USER/PASSWORD).
+#   - The job waits until the ports are open (nc) before running tests.
+# =============================================================================
+stages:
+  - test
+
+integration-test:
+  stage: test
+  image: node:20-alpine
+
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+    - name: redis:7-alpine
+      alias: redis
+
+  variables:
+    POSTGRES_DB: app_test
+    POSTGRES_USER: app
+    POSTGRES_PASSWORD: app_test_password
+    DATABASE_URL: "postgres://app:app_test_password@postgres:5432/app_test"
+    REDIS_URL: "redis://redis:6379"
+
+  before_script:
+    - npm ci
+    - echo "Waiting for services..."
+    - until nc -z postgres 5432; do sleep 1; done
+    - until nc -z redis 6379; do sleep 1; done
+    - echo "Services are up."
+
+  script:
+    - npm run test:integration
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - reports/
+    reports:
+      junit: reports/integration-junit.xml
+
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

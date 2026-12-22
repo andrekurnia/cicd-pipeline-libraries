@@ -1,0 +1,82 @@
+// =============================================================================
+// FILE:    Jenkinsfile.environment-promotion
+// PURPOSE: "Build once, deploy many": builds & stashes a single artifact,
+//          deploys it to staging, pauses for a human approval, then deploys
+//          the SAME artifact to production.
+// STAGES:  Build -> Deploy Staging -> Approve Production (input) -> Deploy Production
+// PLUGINS: Pipeline Aggregate, Workspace Cleanup.
+// PREREQUISITES:
+//   - A Jenkins group/user named in `submitter` (here: release-managers) exists.
+//   - scripts/deploy.sh takes two args: <environment> <artifactDir>.
+// BEFORE YOU RUN: adjust the scripts, directories and the submitter group.
+// WHY NO GLOBAL timeout OPTION: a pipeline-level timeout would also count
+//   time spent waiting for the approval and abort the build. If you want a
+//   deadline on the approval, wrap the input step in `timeout(...) { input ... }`
+//   inside a script block (the declarative `input` directive has no timeout).
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    environment {
+        STAGING_URL = 'https://staging.example.com'
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'                  // produces dist/
+                stash name: 'release-artifact', includes: 'dist/**'
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+                script {
+                    currentBuild.description = "version ${env.BUILD_NUMBER} | awaiting promotion"
+                }
+            }
+        }
+
+        stage('Deploy Staging') {
+            steps {
+                unstash 'release-artifact'
+                sh './scripts/deploy.sh staging "$WORKSPACE/dist"'
+                // Optional smoke test against staging:
+                sh 'curl -fsS "$STAGING_URL/health" > /dev/null'
+            }
+        }
+
+        stage('Approve Production') {
+            // Declarative `input`: build pauses here (yellow "Paused for input")
+            // until one of `submitter` clicks OK in the Jenkins UI.
+            input {
+                message "Deploy build ${env.BUILD_NUMBER} to PRODUCTION?"
+                ok 'Promote to production'
+                submitter 'release-managers'
+                // submitterParameter: 'APPROVER'  // uncomment to capture who clicked
+            }
+            steps {
+                echo 'Production deployment approved.'
+            }
+        }
+
+        stage('Deploy Production') {
+            steps {
+                unstash 'release-artifact'               // exact same bytes as staging
+                sh './scripts/deploy.sh production "$WORKSPACE/dist"'
+                script {
+                    currentBuild.description = "version ${env.BUILD_NUMBER} | PROMOTED to production"
+                }
+            }
+        }
+    }
+
+    post {
+        aborted { echo 'Promotion aborted (approval rejected or timed out).' }
+        failure { echo 'Promotion pipeline failed - production was NOT updated.' }
+        success { echo 'Release promoted to production.' }
+    }
+}

@@ -1,0 +1,72 @@
+// =============================================================================
+// FILE:    Jenkinsfile.multibranch
+// PURPOSE: One Jenkinsfile that behaves differently for branches, PRs and tags.
+// USE FOR: A Multibranch Pipeline job wired to GitHub/GitLab (Branch Source).
+// TRIGGER: Automatic - webhooks + branch indexing. No `triggers {}` block needed:
+//          Multibranch jobs re-scan by themselves.
+// PLUGINS: Pipeline Aggregate, GitHub Branch Source (or GitLab/Bitbucket
+//          Branch Source), Git.
+// ENV VARS PROVIDED BY MULTIBRANCH:
+//   BRANCH_NAME   branch being built (e.g. "main", "feature/login")
+//   CHANGE_ID     pull/merge request number (only on PR builds)
+//   CHANGE_TARGET target branch of the PR
+//   CHANGE_AUTHOR PR author (GitHub Branch Source)
+//   TAG_NAME      tag name (only when building a tag)
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        disableConcurrentBuilds()          // one build at a time per branch
+        timestamps()
+        skipDefaultCheckout(false)
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                echo "Branch=${env.BRANCH_NAME} PR=${env.CHANGE_ID ?: 'none'} Tag=${env.TAG_NAME ?: 'none'}"
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+
+        // --- Only for pull/merge requests -----------------------------------
+        stage('PR Validation') {
+            when { changeRequest() }
+            steps {
+                echo "Validating PR #${env.CHANGE_ID} from ${env.CHANGE_BRANCH} -> ${env.CHANGE_TARGET}"
+                // Typical: run lint, license check, allowed-file checks, etc.
+            }
+        }
+
+        // --- Only for the main branch ---------------------------------------
+        stage('Deploy to Staging') {
+            when { branch 'main' }
+            steps {
+                echo 'Branch main: deploying to staging'
+            }
+        }
+
+        // --- Only when building a git tag (e.g. v1.2.3) ---------------------
+        stage('Release') {
+            when { buildingTag() }
+            steps {
+                echo "Cutting release for tag ${env.TAG_NAME}"
+            }
+        }
+    }
+
+    post {
+        unsuccessful {
+            echo "Build failed on branch ${env.BRANCH_NAME}"
+        }
+    }
+}

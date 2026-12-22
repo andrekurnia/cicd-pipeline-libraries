@@ -1,0 +1,85 @@
+// =============================================================================
+// FILE:    Jenkinsfile.retry-timeout-catch-error
+// PURPOSE: Reference of the four ways to control failure behaviour:
+//            retry      - re-run a flaky step N times
+//            timeout    - fail/skip a step that hangs
+//            catchError - let the build continue, mark it UNSTABLE/FAILURE
+//            warnError  - like catchError but always marks UNSTABLE
+//          plus the scripted try/catch/finally pattern.
+// STAGES:  five small demonstration stages
+// PLUGINS: Pipeline Aggregate.
+// NOTE:    retry/timeout/catchError/warnError are STEPS with blocks ({ }).
+//          The pipeline-level `options { timeout(...) }` is a separate,
+//          hard wall-clock limit for the whole build.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')    // whole-pipeline limit
+        timestamps()
+    }
+
+    stages {
+        stage('Flaky Step with Retry') {
+            steps {
+                // Tries the block up to 3 times total; gives up on the 3rd failure.
+                retry(3) {
+                    sh './scripts/flaky-test.sh'
+                }
+            }
+        }
+
+        stage('Step with Local Timeout') {
+            steps {
+                // Aborts the step and fails the stage after 5 minutes.
+                timeout(time: 5, unit: 'MINUTES') {
+                    sh './scripts/maybe-hang.sh'
+                }
+            }
+        }
+
+        stage('Non-Critical Step') {
+            steps {
+                // If the block fails: stage shows FAILURE, build becomes UNSTABLE,
+                // and the pipeline CONTINUES to the next stage.
+                catchError(buildResult: 'UNSTABLE', stageResult: 'FAILURE') {
+                    sh './scripts/optional-code-scan.sh'
+                }
+            }
+        }
+
+        stage('Warn Only') {
+            steps {
+                // Same idea, shorter form: failure -> UNSTABLE + message.
+                warnError('Lint reported problems') {
+                    sh './scripts/lint.sh'
+                }
+            }
+        }
+
+        stage('Scripted Try/Catch') {
+            steps {
+                script {
+                    try {
+                        sh './scripts/publish.sh'
+                    } catch (Exception e) {
+                        // Mark as UNSTABLE instead of failing the build.
+                        currentBuild.result = 'UNSTABLE'
+                        echo "Publish failed (continuing): ${e.message}"
+                    } finally {
+                        // Always executes - good place for local cleanup.
+                        echo 'Finished publish attempt.'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Final build result: ${currentBuild.currentResult}"
+        }
+    }
+}

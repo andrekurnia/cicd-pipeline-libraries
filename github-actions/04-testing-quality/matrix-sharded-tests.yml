@@ -1,0 +1,54 @@
+# =============================================================================
+# WORKFLOW : matrix-sharded-tests.yml
+# PURPOSE  : Run the same tests across multiple runtime versions in parallel
+#            using a matrix, without cancelling siblings when one fails.
+# USE FOR  : Library/package repos that must support several versions.
+# TRIGGER  : push main, pull_request.
+# SETUP    : copy to .github/workflows/matrix-sharded-tests.yml
+# KEY IDEAS:
+#   - strategy.matrix expands jobs: one job per combination.
+#   - fail-fast: false -> keep testing other versions even if one fails.
+#   - Artifact names MUST include the matrix value to stay unique.
+#   - `matrix.node` is available in ${{ }} anywhere inside the job.
+# =============================================================================
+name: Matrix Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        node: ['18', '20', '22']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test on Node ${{ matrix.node }}
+        run: npm test -- --reporter=junit --reporter-option=output=reports/junit-node-${{ matrix.node }}.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-node-${{ matrix.node }}
+          path: reports/junit-node-${{ matrix.node }}.xml
+          if-no-files-found: ignore

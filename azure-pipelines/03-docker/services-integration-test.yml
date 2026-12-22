@@ -1,0 +1,73 @@
+# =============================================================================
+# FILE    : 03-docker/services-integration-test.yml
+# PURPOSE : Run integration tests against a real Postgres and Redis container
+#           started by the pipeline as job services.
+# USE FOR : Any test suite that needs a database / cache.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# HOW IT WORKS:
+#   - `resources: containers:` defines the containers once.
+#   - `services:` on the job starts them and maps their ports to localhost.
+#   - `env:` values are passed to the container at start (official image vars).
+#   - The test step waits until the ports are open, then runs tests.
+# NOTE    : Services are supported on Linux agents (ubuntu-latest).
+# =============================================================================
+name: Integration Tests
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+resources:
+  containers:
+    - container: postgres
+      image: postgres:16-alpine
+      env:
+        POSTGRES_DB: app_test
+        POSTGRES_USER: app
+        POSTGRES_PASSWORD: app_test_password
+      ports:
+        - 5432:5432
+    - container: redis
+      image: redis:7-alpine
+      ports:
+        - 6379:6379
+
+variables:
+  DATABASE_URL: 'postgres://app:app_test_password@localhost:5432/app_test'
+  REDIS_URL: 'redis://localhost:6379'
+
+jobs:
+  - job: integration
+    displayName: 'Integration tests'
+    services:
+      postgres: postgres
+      redis: redis
+    steps:
+      - task: NodeTool@0
+        inputs:
+          versionSpec: '20.x'
+
+      - bash: |
+          npm ci
+          echo "Waiting for services..."
+          until nc -z localhost 5432; do sleep 1; done
+          until nc -z localhost 6379; do sleep 1; done
+          echo "Services are up."
+          npm run test:integration
+        displayName: 'Run integration tests'
+        env:
+          DATABASE_URL: $(DATABASE_URL)
+          REDIS_URL: $(REDIS_URL)
+
+      - task: PublishTestResults@2
+        displayName: 'Publish JUnit results'
+        condition: always()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: 'reports/integration-junit.xml'

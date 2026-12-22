@@ -1,0 +1,77 @@
+// =============================================================================
+// FILE:    use-cases/common/Jenkinsfile.common-webapp-cicd
+// TIER:    COMMON - the most frequent real-world pipeline (≈80% of projects).
+// USE CASE: Web app: lint -> test -> build -> deploy to staging -> smoke test.
+// REUSE:   Copy, rename to Jenkinsfile in your repo, replace ./scripts/*.
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Workspace Cleanup.
+// TRIGGER: Multibranch Pipeline (push/PR webhooks). See when{} blocks below.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    environment {
+        APP_NAME    = 'my-webapp'
+        STAGING_URL = 'https://staging.example.com'
+    }
+
+    stages {
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+
+        stage('Lint & Test') {
+            steps {
+                sh 'npm run lint'
+                sh 'npm test'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh 'npm run build'                       // -> dist/
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+            }
+        }
+
+        // Only the main branch deploys. Feature branches / PRs stop after Build.
+        stage('Deploy Staging') {
+            when {
+                beforeAgent true
+                branch 'main'
+            }
+            steps {
+                sh './scripts/deploy.sh staging dist'
+            }
+        }
+
+        stage('Smoke Test') {
+            when {
+                beforeAgent true
+                branch 'main'
+            }
+            steps {
+                sh 'curl -fsS "$STAGING_URL/health"'
+            }
+        }
+    }
+
+    post {
+        failure { echo "Pipeline failed on ${env.BRANCH_NAME}" }
+        always  { cleanWs() }
+    }
+}

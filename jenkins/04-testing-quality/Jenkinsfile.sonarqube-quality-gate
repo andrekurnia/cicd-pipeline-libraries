@@ -1,0 +1,78 @@
+// =============================================================================
+// FILE:    Jenkinsfile.sonarqube-quality-gate
+// PURPOSE: Builds & tests a Maven project, runs SonarQube static analysis,
+//          then waits for the SonarQube quality gate and FAILS the pipeline
+//          if the gate fails.
+// STAGES:  Build & Test -> SonarQube Analysis -> Quality Gate
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, SonarQube Scanner plugin,
+//          JUnit (bundled), Workspace Cleanup.
+// PREREQUISITES:
+//   1. Manage Jenkins -> System -> SonarQube servers: add a server named
+//      "SonarQube" (must match withSonarQubeEnv('SonarQube')) with server URL
+//      and a token credential.
+//   2. In SonarQube: Project -> Webhooks -> point to
+//      http://<jenkins>/sonarqube-webhook/  (required for the gate to report back).
+//   3. Project key below must exist in SonarQube (or let Sonar create it).
+// REQUIRED TOOL IN pom.xml: the JaCoCo/Sonar Maven plugin must be resolvable
+//   (add sonar-maven-plugin to pom or rely on Maven central resolution).
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'maven:3.9-eclipse-temurin-17'
+            args '-v /root/.m2:/root/.m2'
+        }
+    }
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timestamps()
+    }
+
+    environment {
+        SONAR_PROJECT_KEY = 'my-project-key'
+    }
+
+    stages {
+        stage('Build & Test') {
+            steps {
+                // verify runs tests and produces target/jacoco.exec if the
+                // jacoco-maven-plugin prepare-agent goal is configured.
+                sh 'mvn -B clean verify'
+            }
+            post {
+                always {
+                    junit testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                // withSonarQubeEnv exports SONAR_HOST_URL and SONAR_AUTH_TOKEN
+                // for the duration of the block; `sonar:sonar` picks them up.
+                withSonarQubeEnv('SonarQube') {
+                    sh 'mvn -B sonar:sonar -Dsonar.projectKey=${SONAR_PROJECT_KEY}'
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                // Pauses until SonarQube sends the webhook result (or times out).
+                // abortPipeline: true => build turns FAILURE when gate fails.
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+    }
+
+    post {
+        success { echo 'Quality gate passed.' }
+        failure { echo 'Build or quality gate failed.' }
+        always  { cleanWs() }
+    }
+}

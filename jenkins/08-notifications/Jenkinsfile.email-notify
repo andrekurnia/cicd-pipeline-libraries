@@ -1,0 +1,73 @@
+// =============================================================================
+// FILE:    Jenkinsfile.email-notify
+// PURPOSE: Sends HTML email notifications with the Email Extension plugin,
+//          notifying the team on success and the people who broke the build
+//          on failure.
+// STAGES:  Build -> Test (notifications are in post)
+// PLUGINS: Pipeline Aggregate, Email Extension plugin.
+// PREREQUISITES:
+//   - SMTP server configured in Manage Jenkins -> System -> Extended E-mail
+//     Notification (and the default admin address).
+// BEFORE YOU RUN: set NOTIFY_RECIPIENTS.
+// TOKEN RULE (important):
+//   `body` strings are SINGLE-quoted (''' ... ''') on purpose. That prevents
+//   Groovy from expanding ${...}; instead the Email Extension plugin expands
+//   its own tokens at send time: ${BUILD_URL}, ${JOB_NAME}, ${BUILD_NUMBER},
+//   ${BUILD_STATUS}, ${CHANGES}, etc.
+//   If you used """ ... """, Groovy would try to resolve ${BUILD_URL} itself
+//   and the build would fail with MissingPropertyException.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        timestamps()
+    }
+
+    environment {
+        NOTIFY_RECIPIENTS = 'team@example.com'   // CHANGE ME (comma separated)
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+    }
+
+    post {
+        success {
+            emailext(
+                to: env.NOTIFY_RECIPIENTS,
+                subject: "SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                mimeType: 'text/html',
+                body: '''<p>Build <b>${JOB_NAME} #${BUILD_NUMBER}</b> succeeded.</p>
+                         <p><a href="${BUILD_URL}">Open build in Jenkins</a></p>'''
+            )
+        }
+
+        failure {
+            emailext(
+                to: env.NOTIFY_RECIPIENTS,
+                // recipientProviders ADDS recipients: commit authors (developers()),
+                // the person who clicked Build (buildUser()/requestor()), and the
+                // culprits whose commits broke the build.
+                recipientProviders: [developers(), requestor(), culprits()],
+                subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                mimeType: 'text/html',
+                body: '''<p>Build <b>${JOB_NAME} #${BUILD_NUMBER}</b> FAILED.</p>
+                         <p><a href="${BUILD_URL}">Open build in Jenkins</a> |
+                            <a href="${BUILD_URL}console">Console output</a></p>'''
+            )
+        }
+    }
+}

@@ -1,0 +1,58 @@
+// =============================================================================
+// FILE:    Jenkinsfile.docker-agent
+// PURPOSE: Uses a Dockerfile from the repo itself (Dockerfile.ci) as the
+//          build environment, so every tool the pipeline needs is versioned
+//          with the code instead of installed on the Jenkins agent.
+// STAGES:  Build -> Test
+// PLUGINS: Pipeline Aggregate, Docker Pipeline.
+// REQUIREMENTS:
+//   - docker/Dockerfile.ci must exist in the repo and contain all build
+//     tools (compilers, test runners, linters...).
+//   - Jenkins agent needs Docker access.
+// NOTE:    `dir` is relative to the workspace root (the repo checkout).
+//          `additionalBuildArgs` lets you pass e.g. --build-arg or --pull.
+// =============================================================================
+
+pipeline {
+    agent {
+        dockerfile {
+            dir 'docker'
+            filename 'Dockerfile.ci'
+            args '-v /tmp:/tmp'
+            additionalBuildArgs '--pull'
+        }
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                // Inside this block the workspace is mounted and the container
+                // is the workdir, so plain shell commands just work:
+                // whatever is installed in Dockerfile.ci is on PATH.
+                sh 'make build'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh 'make test'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Build inside the project Docker image failed.' }
+        always  { cleanWs() }
+    }
+}

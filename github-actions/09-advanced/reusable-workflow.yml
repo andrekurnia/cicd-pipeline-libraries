@@ -1,0 +1,78 @@
+# =============================================================================
+# WORKFLOW : reusable-workflow.yml   (the LIBRARY side - do not trigger directly)
+# PURPOSE  : A reusable Node CI workflow other workflows can CALL via
+#            `uses: ./.github/workflows/reusable-workflow.yml`.
+# TRIGGER  : workflow_call ONLY (called by caller-workflow.yml or another repo).
+# SETUP    : copy BOTH reusable-workflow.yml and caller-workflow.yml to
+#            .github/workflows/
+# KEY IDEAS:
+#   - `on: workflow_call` declares typed inputs, optional secrets and outputs.
+#   - Jobs expose outputs via `jobs.<id>.outputs`, computed from step outputs.
+#   - Reusable workflow jobs run on fresh runners; nothing is shared with the
+#     caller except inputs, secrets and outputs.
+#   - Cross-repo callers use:  uses: org/repo/.github/workflows/reusable-workflow.yml@main
+# =============================================================================
+name: Reusable - Node CI
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version
+        type: string
+        default: '20'
+      working-directory:
+        description: Directory containing package.json
+        type: string
+        default: '.'
+    secrets:
+      NPM_TOKEN:
+        description: Optional token for a private npm registry
+        required: false
+    outputs:
+      artifact-name:
+        description: Name of the uploaded build artifact
+        value: ${{ jobs.build.outputs.artifact-name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    outputs:
+      artifact-name: ${{ steps.pack.outputs.artifact-name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - name: Install
+        run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        id: pack
+        run: |
+          npm run build
+          echo "artifact-name=dist-${{ inputs.node-version }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.artifact-name }}
+          path: ${{ inputs.working-directory }}/dist

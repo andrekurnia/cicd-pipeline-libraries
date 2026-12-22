@@ -1,0 +1,157 @@
+# =============================================================================
+# USE CASE : intermediate/01-microservice-release.yml
+# TIER     : INTERMEDIATE - full release pipeline for one microservice.
+# WHAT     : Test -> build & push image (SHA tag) -> deploy staging + smoke
+#            test -> manual approval -> deploy production (auto-rollback on
+#            failure) -> Slack notification for success/failure.
+# REUSE    : copy to .github/workflows/<your-name>.yml; replace namespace,
+#            deployment/container names, URLs and scripts.
+# PREREQUISITES:
+#   - Repository secrets: KUBE_CONFIG_STAGING, KUBE_CONFIG_PRODUCTION
+#     (base64 of kubeconfig), SLACK_WEBHOOK_URL.
+#   - Settings -> Environments: "staging" and "production"; add Required
+#     reviewers on "production".
+#   - kubectl is preinstalled on ubuntu-latest runners.
+# TRIGGERS:
+#   - push to main            -> build, deploy staging (no production)
+#   - manual run + promote    -> also deploy production (after approval)
+# =============================================================================
+name: Microservice Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: Promote the built image to production (requires approval)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false        # never cancel a half-finished deployment
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  DEPLOYMENT: my-service
+  CONTAINER: my-service
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build-image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image tagged with the commit SHA
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-staging:
+    needs: build-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://staging.example.com
+    env:
+      NAMESPACE: my-app-staging
+    steps:
+      - name: Configure kubectl
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_STAGING }}
+        run: |
+          mkdir -p "$HOME/.kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Deploy and wait for rollout
+        run: |
+          kubectl set image deployment/$DEPLOYMENT $CONTAINER="$IMAGE:$GITHUB_SHA" -n "$NAMESPACE"
+          kubectl rollout status deployment/$DEPLOYMENT -n "$NAMESPACE" --timeout=180s
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          kubectl rollout undo deployment/$DEPLOYMENT -n "$NAMESPACE" || true
+
+      - name: Smoke test staging
+        run: curl -fsS https://staging.example.com/health
+
+  deploy-production:
+    needs: deploy-staging
+    if: github.event_name == 'workflow_dispatch' && inputs.promote
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production            # required reviewers pause the job here
+      url: https://example.com
+    env:
+      NAMESPACE: my-app-production
+    steps:
+      - name: Configure kubectl
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PRODUCTION }}
+        run: |
+          mkdir -p "$HOME/.kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Deploy the SAME image that passed staging
+        run: |
+          kubectl set image deployment/$DEPLOYMENT $CONTAINER="$IMAGE:$GITHUB_SHA" -n "$NAMESPACE"
+          kubectl rollout status deployment/$DEPLOYMENT -n "$NAMESPACE" --timeout=180s
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          kubectl rollout undo deployment/$DEPLOYMENT -n "$NAMESPACE" || true
+          kubectl rollout status deployment/$DEPLOYMENT -n "$NAMESPACE" --timeout=120s || true
+
+  notify:
+    needs: [test, build-image, deploy-staging, deploy-production]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Slack result
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RESULT: ${{ needs.deploy-production.result == 'skipped' && needs.deploy-staging.result || needs.deploy-production.result }}
+        run: |
+          if [ "$RESULT" = "success" ]; then COLOR="#36a64f"; else COLOR="#cf222e"; fi
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"Release *%s* for `%s` - <%s|open run>"}]}' \
+            "$COLOR" "$RESULT" "$GITHUB_SHA" "$RUN_URL")
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"

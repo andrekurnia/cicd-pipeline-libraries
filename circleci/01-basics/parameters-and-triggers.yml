@@ -1,0 +1,83 @@
+# =============================================================================
+# FILE    : 01-basics/parameters-and-triggers.yml
+# PURPOSE : Pipeline parameters (chosen at run time) + conditional workflow
+#           jobs + branch/tag filters + a config-defined schedule trigger.
+# USE FOR : Learning how runs start in CircleCI and how a human picks options.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# KEY IDEAS:
+#   - `parameters:` at the top level are PIPELINE parameters; the UI shows
+#     them under "Configure the run" / API v2 passes them. Types: string,
+#     boolean, enum (choice), integer.
+#   - Reference them as `<< pipeline.parameters.name >>` (NOT ${{ }}).
+#   - `when:` on a workflow job takes a logic statement (or `always`,
+#     `on_success`, `on_fail` for status handling).
+#   - Branch/tag filters: `filters: branches: only: [main]`, `tags: only: /^v.*/`.
+#   - Schedules can be declared in config (`triggers: - schedule:`) since
+#     the 2024 update; the older way is UI -> Triggers / API "Scheduled
+#     pipelines". Cron is evaluated in UTC.
+# =============================================================================
+version: 2.1
+
+parameters:
+  env:
+    description: Target environment
+    type: enum
+    enum: [staging, production]
+    default: staging
+  run_e2e:
+    description: Run end-to-end tests
+    type: boolean
+    default: false
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  e2e:
+    docker:
+      - image: mcr.microsoft.com/playwright:v1.47.0-jammy
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npx playwright test
+
+  deploy:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - run:
+          name: Deploy
+          command: |
+            echo "Deploying to << pipeline.parameters.env >>"
+            echo "Commit: $CIRCLE_SHA1  Branch: $CIRCLE_BRANCH"
+
+workflows:
+  ci:
+    jobs:
+      - test:
+          filters:
+            branches:
+              only: [main, /feature.*/]
+            tags:
+              only: /^v.*/
+      - e2e:
+          requires: [test]
+          when: << pipeline.parameters.run_e2e >>
+      - deploy:
+          requires: [test]
+          filters:
+            branches:
+              only: [main]
+    # Config-defined schedule trigger (UTC). Older setups: UI Triggers tab.
+    triggers:
+      - schedule:
+          cron: "0 19 * * 0-4"          # 02:00 WIB (UTC+7) Mon-Fri
+          filters:
+            branches:
+              only: [main]

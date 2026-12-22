@@ -1,0 +1,105 @@
+# =============================================================================
+# USE CASE : advanced/02-cross-platform-release.yml
+# TIER     : ADVANCED - tag-driven, multi-OS release with checksums.
+# WHAT     : Push a tag like v1.4.0 -> build the binary for linux, windows
+#            and macOS in parallel (matrix) -> collect all binaries ->
+#            generate sha256 checksums -> create a GitHub Release with assets.
+# REUSE    : copy to .github/workflows/<your-name>.yml; adjust GOOS/GOARCH
+#            values and the build command (currently `go build`).
+# PREREQUISITES:
+#   - Settings -> Actions -> General -> Workflow permissions: "Read and
+#     write permissions" OR the job-level `contents: write` below (already set).
+#   - The repo is the default branch; push tags with: git push origin v1.4.0
+# HOW IT WORKS:
+#   - `shell: bash` is set on build steps so the same commands run on the
+#     Windows and macOS runners too.
+#   - Each matrix cell uploads its own artifact; the release job merges them.
+#   - `gh` CLI is preinstalled on GitHub-hosted runners and reads GITHUB_TOKEN.
+# =============================================================================
+name: Cross-Platform Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          EXT: ${{ matrix.goos == 'windows' && '.exe' || '' }}
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
+            -o "dist/app-${{ matrix.goos }}-${{ matrix.goarch }}${EXT}" ./cmd/app
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write              # required to create a release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all binaries into ./dist
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate sha256 checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum * > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

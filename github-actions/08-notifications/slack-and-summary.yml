@@ -1,0 +1,74 @@
+# =============================================================================
+# WORKFLOW : slack-and-summary.yml
+# PURPOSE  : Show CI results where people look: a Markdown job summary on the
+#            run page ($GITHUB_STEP_SUMMARY) and a Slack message from a
+#            separate notify job that runs even when CI failed.
+# TRIGGER  : push main, pull_request, manual.
+# SETUP    : copy to .github/workflows/slack-and-summary.yml
+# PREREQUISITES:
+#   - Repository secret SLACK_WEBHOOK_URL = an Incoming Webhook URL from your
+#     Slack app (or use the official slackapi/slack-github-action@v2 instead
+#     of curl - version-pinned; curl keeps this file dependency-free).
+# KEY IDEAS:
+#   - A job that needs another runs only on success by default.
+#     `if: always()` on the notify job overrides that.
+#   - `needs.ci.result` is the upstream job result: success|failure|cancelled|skipped.
+# =============================================================================
+name: CI with Slack Notification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## CI Summary"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| Result | \`${{ job.status }}\` |"
+            echo "| Branch | \`$GITHUB_REF_NAME\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Run | [open]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    needs: ci
+    if: always()                 # run even when ci failed or was cancelled
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Slack notification
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          STATUS: ${{ needs.ci.result }}
+        run: |
+          if [ "$STATUS" = "success" ]; then COLOR="#36a64f"; else COLOR="#cf222e"; fi
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"CI *%s* on `%s` - <%s|open run>"}]}' \
+            "$COLOR" "$STATUS" "$GITHUB_REF_NAME" "$RUN_URL")
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"

@@ -1,0 +1,101 @@
+// =============================================================================
+// FILE:    use-cases/intermediate/Jenkinsfile.intermediate-monorepo-changes
+// TIER:    INTERMEDIATE - monorepo: only build the services a commit touched.
+// USE CASE: One repo, many services. `when { changeset '<glob>' }` compares
+//           this build's changelog with a glob and skips untouched services.
+// REUSE:   Use in a MULTIBRANCH Pipeline job. Duplicate a service stage per
+//           service and adjust the glob + scripts. Set FORCE_ALL=true to
+//           build everything (also useful on the very first build of a branch,
+//           which has no changelog so no glob matches).
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Workspace Cleanup.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timestamps()
+    }
+
+    parameters {
+        booleanParam(name: 'FORCE_ALL', defaultValue: false,
+                     description: 'Build and test every service regardless of changes')
+    }
+
+    stages {
+        stage('Build API service') {
+            when {
+                beforeAgent true
+                anyOf {
+                    changeset 'services/api/**'
+                    changeset 'libs/common/**'      // shared lib affects api too
+                    expression { return params.FORCE_ALL }
+                }
+            }
+            steps {
+                dir('services/api') {
+                    sh './scripts/test.sh'
+                    sh './scripts/build.sh'
+                }
+            }
+            post {
+                always { junit testResults: 'services/api/reports/junit/*.xml', allowEmptyResults: true }
+            }
+        }
+
+        stage('Build Worker service') {
+            when {
+                beforeAgent true
+                anyOf {
+                    changeset 'services/worker/**'
+                    changeset 'libs/common/**'
+                    expression { return params.FORCE_ALL }
+                }
+            }
+            steps {
+                dir('services/worker') {
+                    sh './scripts/test.sh'
+                    sh './scripts/build.sh'
+                }
+            }
+            post {
+                always { junit testResults: 'services/worker/reports/junit/*.xml', allowEmptyResults: true }
+            }
+        }
+
+        stage('Build Web frontend') {
+            when {
+                beforeAgent true
+                anyOf {
+                    changeset 'services/web/**'
+                    changeset 'libs/common/**'
+                    expression { return params.FORCE_ALL }
+                }
+            }
+            steps {
+                dir('services/web') {
+                    sh 'npm ci'
+                    sh 'npm test'
+                    sh 'npm run build'
+                }
+            }
+        }
+
+        stage('Deploy changed services') {
+            when {
+                beforeAgent true
+                branch 'main'
+            }
+            steps {
+                sh './scripts/deploy-changed.sh'   // reads git diff itself, or pass flags
+            }
+        }
+    }
+
+    post {
+        failure { echo "Monorepo pipeline failed on ${env.BRANCH_NAME}" }
+        always  { cleanWs() }
+    }
+}

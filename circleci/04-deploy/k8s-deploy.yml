@@ -1,0 +1,120 @@
+# =============================================================================
+# FILE    : 04-deploy/k8s-deploy.yml
+# PURPOSE : Test -> build & push image -> deploy staging -> manual approval
+#           (hold job) -> deploy production, with automatic rollback when a
+#           rollout fails.
+# USE FOR : Any service deployed as a Kubernetes Deployment.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# PREREQUISITES (Contexts - Org Settings -> Contexts; or project env vars):
+#   context `kube-staging`    -> KUBE_CONFIG_STAGING (base64), IMAGE_NAME,
+#                                REGISTRY_USER, REGISTRY_PASSWORD, REGISTRY_HOST
+#   context `kube-production` -> KUBE_CONFIG_PRODUCTION (same others)
+#   Restrict each context to the right projects in its Security settings.
+# KEY IDEAS:
+#   - `- hold:` with `type: approval` is an APPROVAL GATE: the workflow pauses
+#     until a user clicks Approve in the UI; jobs `requires: [hold]` wait.
+#   - `context:` on a workflow job injects that context's env vars - so the
+#     production job only ever sees production secrets.
+#   - kubectl is installed in the job (no orb needed) and kubeconfig is
+#     written from a base64 env var.
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  build-push:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+      - run:
+          name: Build and push image
+          command: |
+            SHORT_SHA=$(echo "$CIRCLE_SHA1" | cut -c1-7)
+            echo "$SHORT_SHA" > .short-sha
+            docker build -t "$IMAGE_NAME:$SHORT_SHA" .
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker push "$IMAGE_NAME:$SHORT_SHA"
+      - persist_to_workspace:
+          root: .
+          paths: [.short-sha]
+
+  deploy-staging:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install kubectl
+          command: |
+            curl -fsSLo kubectl "https://dl.k8s.io/release/v1.30.4/bin/linux/amd64/kubectl"
+            chmod +x kubectl && sudo mv kubectl /usr/local/bin/kubectl
+      - run:
+          name: Deploy and wait for rollout
+          command: |
+            mkdir -p "$HOME/.kube"
+            printf '%s' "$KUBE_CONFIG_STAGING" | base64 -d > "$HOME/.kube/config"
+            chmod 600 "$HOME/.kube/config"
+            SHORT_SHA=$(cat .short-sha)
+            kubectl set image "deployment/$K8S_DEPLOYMENT" "$K8S_CONTAINER=$IMAGE_NAME:$SHORT_SHA" -n "$NAMESPACE"
+            if ! kubectl rollout status "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" --timeout=180s; then
+              kubectl rollout undo "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" || true
+              exit 1
+            fi
+      - run:
+          name: Smoke test staging
+          command: curl -fsS https://staging.example.com/health
+
+  deploy-production:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install kubectl
+          command: |
+            curl -fsSLo kubectl "https://dl.k8s.io/release/v1.30.4/bin/linux/amd64/kubectl"
+            chmod +x kubectl && sudo mv kubectl /usr/local/bin/kubectl
+      - run:
+          name: Deploy and wait for rollout
+          command: |
+            mkdir -p "$HOME/.kube"
+            printf '%s' "$KUBE_CONFIG_PRODUCTION" | base64 -d > "$HOME/.kube/config"
+            chmod 600 "$HOME/.kube/config"
+            SHORT_SHA=$(cat .short-sha)
+            kubectl set image "deployment/$K8S_DEPLOYMENT" "$K8S_CONTAINER=$IMAGE_NAME:$SHORT_SHA" -n "$NAMESPACE"
+            if ! kubectl rollout status "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" --timeout=180s; then
+              kubectl rollout undo "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" || true
+              exit 1
+            fi
+
+workflows:
+  release:
+    jobs:
+      - test
+      - build-push:
+          requires: [test]
+          context: kube-staging
+          filters:
+            branches:
+              only: [main]
+      - deploy-staging:
+          requires: [build-push]
+          context: kube-staging
+      - hold:
+          type: approval
+          requires: [deploy-staging]
+      - deploy-production:
+          requires: [hold]
+          context: kube-production

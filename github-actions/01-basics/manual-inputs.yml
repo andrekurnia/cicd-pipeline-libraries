@@ -1,0 +1,67 @@
+# =============================================================================
+# WORKFLOW : manual-inputs.yml
+# PURPOSE  : Manual (workflow_dispatch) runs with typed inputs, job-level env,
+#            step outputs via GITHUB_OUTPUT and a dry-run pattern.
+# USE FOR  : "Run workflow" button with environment/version/boolean choices.
+# TRIGGER  : workflow_dispatch only.
+# SETUP    : copy to .github/workflows/manual-inputs.yml
+# KEY IDEA : workflow inputs are read through the `inputs` context.
+#            Input types: string | choice | boolean | number | environment.
+# =============================================================================
+name: Manual Inputs
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, staging, prod]
+        default: staging
+      version:
+        description: Version to deploy
+        type: string
+        required: true
+        default: '1.0.0'
+      dry_run:
+        description: Simulate only (do not deploy)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show inputs
+        run: |
+          echo "environment = $ENVIRONMENT"
+          echo "version     = $VERSION"
+          echo "dry_run     = $DRY_RUN"
+
+      - name: Compute image tag
+        id: meta
+        # Step outputs: write key=value lines to $GITHUB_OUTPUT, then read
+        # them in later steps as ${{ steps.meta.outputs.image_tag }}
+        run: echo "image_tag=${VERSION}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "[dry-run] would deploy $IMAGE_TAG to $ENVIRONMENT"
+          else
+            ./scripts/deploy.sh "$ENVIRONMENT" "$IMAGE_TAG"
+          fi

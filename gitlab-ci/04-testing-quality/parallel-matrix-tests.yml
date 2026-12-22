@@ -1,0 +1,40 @@
+# =============================================================================
+# FILE    : 04-testing-quality/parallel-matrix-tests.yml
+# PURPOSE : Run one test job across many versions using `parallel: matrix`,
+#           collect JUnit results from every parallel copy.
+# USE FOR : Libraries / apps that must pass on several Node versions.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# HOW IT WORKS:
+#   - `parallel: matrix:` turns one job definition into N jobs:
+#       (node 18, 20, 22) x (suite unit, integration) = 6 jobs.
+#   - Each copy gets the current values as variables: $NODE_VERSION, $SUITE.
+#   - Artifact names are suffixed automatically (job_name: [values]) so the
+#     JUnit reports do not collide; `reports: junit:` accepts a list/glob.
+# =============================================================================
+stages:
+  - test
+
+test:
+  stage: test
+  image: node:${NODE_VERSION}-alpine
+  parallel:
+    matrix:
+      - NODE_VERSION: ["18", "20", "22"]
+        SUITE: ["unit"]
+      - NODE_VERSION: ["20"]
+        SUITE: ["integration"]
+  before_script:
+    - node --version
+    - npm ci
+  script:
+    - npm run "test:$SUITE"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - reports/
+    reports:
+      junit: reports/*-junit.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

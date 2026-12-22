@@ -1,0 +1,59 @@
+// =============================================================================
+// FILE:    Jenkinsfile.dependency-audit
+// PURPOSE: Fails the build when production dependencies contain known
+//          vulnerabilities of high severity or above (Node.js example).
+// STAGES:  Install -> Audit
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, Workspace Cleanup.
+// BEFORE YOU RUN:
+//   - Commit package-lock.json (`npm ci` requires it).
+//   - Equivalent commands for other stacks:
+//       Python : pip-audit -r requirements.txt
+//       Go     : govulncheck ./...
+//       Ruby   : bundle audit check --update
+//       PHP    : composer audit --format=plain
+//       Java   : mvn org.owasp:dependency-check-maven:check
+// AUDIT LEVELS: low | moderate | high | critical
+//   --audit-level=high  -> exit code 1 if any high OR critical vulnerability.
+//   Use --production / --omit=dev to ignore vulnerabilities in devDependencies.
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'node:20-alpine'
+            args '-u root:root'
+        }
+    }
+
+    options {
+        timeout(time: 15, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    stages {
+        stage('Install') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+
+        stage('Audit') {
+            steps {
+                // Fails the build on high/critical findings; JSON written for
+                // archiving as a forensic record.
+                sh 'npm audit --audit-level=high --json > audit-report.json || { cat audit-report.json; exit 1; }'
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'audit-report.json', allowEmptyArchive: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Dependency audit found high/critical vulnerabilities.' }
+        always  { cleanWs() }
+    }
+}

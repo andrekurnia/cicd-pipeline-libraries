@@ -1,0 +1,27 @@
+// =============================================================================
+// FILE:    Jenkinsfile.minimal
+// PURPOSE: The smallest useful Declarative Pipeline: checkout + one echo step.
+// USE FOR: Smoke-testing a new Pipeline job, an agent, or this library.
+// TRIGGER: Manual ("Build Now" in the Jenkins UI).
+// PLUGINS: Pipeline (workflow-aggregator). Nothing else required.
+// NOTES:   Declarative Pipelines already run `checkout scm` automatically
+//          before the first stage, so no explicit checkout stage is needed.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    stages {
+        stage('Hello') {
+            steps {
+                echo "Building ${env.JOB_NAME} #${env.BUILD_NUMBER} on ${env.NODE_NAME}"
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Pipeline finished with result: ${currentBuild.currentResult}"
+        }
+    }
+}

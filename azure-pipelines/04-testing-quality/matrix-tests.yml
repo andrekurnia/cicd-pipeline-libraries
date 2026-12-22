@@ -1,0 +1,61 @@
+# =============================================================================
+# FILE    : 04-testing-quality/matrix-tests.yml
+# PURPOSE : Run the same test job on several Node versions in parallel with a
+#           job `strategy: matrix`, publishing results per matrix cell.
+# USE FOR : Libraries / apps that must pass on several runtimes.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# KEY IDEAS:
+#   - `strategy: matrix:` defines named cells; each cell's keys become
+#     variables inside that job copy (read with $(nodeVersion)).
+#   - `maxParallel: 3` caps concurrency; `failFast: false` keeps siblings
+#     running when one cell fails (default is true).
+#   - Each copy shows as "Job test_node20" etc. in the run view.
+# =============================================================================
+name: Matrix Tests
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+jobs:
+  - job: test
+    displayName: 'Unit tests'
+    timeoutInMinutes: 20
+    strategy:
+      maxParallel: 3
+      failFast: false
+      matrix:
+        node18:
+          nodeVersion: '18.x'
+        node20:
+          nodeVersion: '20.x'
+        node22:
+          nodeVersion: '22.x'
+    steps:
+      - task: NodeTool@0
+        displayName: 'Install Node $(nodeVersion)'
+        inputs:
+          versionSpec: $(nodeVersion)
+
+      - bash: |
+          node --version
+          npm ci
+          npm test -- --reporters=default --reporters=jest-junit
+        displayName: 'Test on Node $(nodeVersion)'
+        env:
+          JEST_JUNIT_OUTPUT_DIR: junit
+          JEST_JUNIT_OUTPUT_NAME: junit-$(nodeVersion).xml
+
+      - task: PublishTestResults@2
+        displayName: 'Publish results ($(nodeVersion))'
+        condition: always()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: 'junit/junit-*.xml'
+          testRunTitle: 'Unit tests - Node $(nodeVersion)'

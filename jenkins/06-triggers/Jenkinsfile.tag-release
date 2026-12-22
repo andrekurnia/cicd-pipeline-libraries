@@ -1,0 +1,65 @@
+// =============================================================================
+// FILE:    Jenkinsfile.tag-release
+// PURPOSE: Release pipeline that only publishes when the build comes from a
+//          Git tag (e.g. v1.2.3), while normal branch builds still run tests.
+// STAGES:  Test -> Publish Release (tag v* only)
+// PLUGINS: Pipeline Aggregate, GitHub/GitLab Branch Source (Multibranch job).
+// HOW IT IS TRIGGERED:
+//   Used in a Multibranch Pipeline job. When you push a tag:
+//       git tag v1.2.3 && git push origin v1.2.3
+//   Jenkins (via webhook / branch indexing) creates a build for the tag and
+//   sets TAG_NAME=v1.2.3, BRANCH_NAME=v1.2.3. No cron/pollSCM needed.
+// KEY CONDITIONS:
+//   buildingTag()  -> true for ANY tag build
+//   tag "v*"       -> true only for tags matching the glob v* (better here)
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    stages {
+        stage('Info') {
+            steps {
+                echo "Building ref=${env.BRANCH_NAME} tag=${env.TAG_NAME ?: '(none - branch build)'}"
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Publish Release') {
+            when {
+                // Only tags starting with "v" publish a release.
+                // Branch builds (where TAG_NAME is empty) skip this stage.
+                tag "v*"
+            }
+            steps {
+                sh './scripts/build-release.sh "$TAG_NAME"'
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+                script {
+                    currentBuild.displayName = "${env.TAG_NAME} (#${env.BUILD_NUMBER})"
+                    currentBuild.description = "Release ${env.TAG_NAME}"
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo "Release pipeline failed for ${env.BRANCH_NAME}" }
+        success { echo 'Release pipeline succeeded.' }
+    }
+}

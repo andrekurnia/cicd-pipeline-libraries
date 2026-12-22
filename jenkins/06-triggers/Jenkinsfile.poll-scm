@@ -1,0 +1,51 @@
+// =============================================================================
+// FILE:    Jenkinsfile.poll-scm
+// PURPOSE: Polls the Git repository every N minutes and starts a build when
+//          new commits are detected. The no-webhook fallback.
+// STAGES:  Build -> Test
+// PLUGINS: Pipeline Aggregate, Git plugin.
+// REQUIREMENTS:
+//   - The job must be a normal Pipeline job with "Pipeline script from SCM"
+//     configured (so Jenkins knows which repo to poll).
+//   - Do NOT use this in a Multibranch Pipeline - multibranch jobs scan
+//     their own configuration instead (see 01-basics/Jenkinsfile.multibranch).
+//   - Prefer webhooks (GitHub/GitLab) when possible; polling adds load and
+//     up to N minutes of latency.
+// SCHEDULE: 'H/15 * * * *' = every ~15 minutes at a hashed offset.
+//   Using 'H' avoids hitting GitLab/GitHub at minute 0 of every quarter-hour.
+//   Plain '*/15 * * * *' polls at exactly :00 :15 :30 :45.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    triggers {
+        pollSCM('H/15 * * * *')
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timestamps()
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                // Declarative auto-checkout already checked out the commit
+                // that triggered the poll; this is your build step.
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+    }
+
+    post {
+        always { cleanWs() }
+    }
+}

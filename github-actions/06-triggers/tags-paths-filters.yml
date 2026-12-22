@@ -1,0 +1,59 @@
+# =============================================================================
+# WORKFLOW : tags-paths-filters.yml
+# PURPOSE  : Reference for trigger filters: tags, branch/path filters, and
+#            `if:` conditions on the github context (branch vs tag).
+# TRIGGER  : push to main (ignoring docs-only changes), push of v* tags,
+#            pull requests (ignoring docs-only changes).
+# SETUP    : copy to .github/workflows/tags-paths-filters.yml
+# KEY RULES:
+#   - Under `push:` you can combine branches, tags, paths - ANY match triggers.
+#   - `paths` / `paths-ignore` are NOT evaluated for tag pushes.
+#   - `**` matches any depth. Use `paths:` (include) OR `paths-ignore:`
+#     (exclude) - not both in the same block.
+#   - github.ref_type is "branch" or "tag"; github.ref_name is the short name.
+# =============================================================================
+name: Tags and Path Filters
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only when the workflow was triggered by a v* tag (branch builds skip it).
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    permissions:
+      contents: write          # needed to create a GitHub Release
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/build-release.sh "${{ github.ref_name }}"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" dist/* --generate-notes

@@ -1,0 +1,71 @@
+# =============================================================================
+# FILE    : 02-docker/build-push.yml
+# PURPOSE : Build a Docker image and push it to a registry with immutable tags.
+# USE FOR : Any project that ships as a container image.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# PREREQUISITES (Project Settings -> Environment Variables or a Context):
+#   REGISTRY_USER, REGISTRY_PASSWORD  (mark as secret)
+#   REGISTRY_HOST                     e.g. docker.io or ghcr.io
+#   IMAGE_NAME                        e.g. myorg/my-service
+# WHY THE `machine` EXECUTOR:
+#   The machine executor is a full Linux VM with Docker already running -
+#   the simplest reliable way to run `docker build`/`docker push` in CircleCI.
+#   (The older Docker-executor approach is `setup_remote_docker`.)
+# TRIGGERS / TAGS:
+#   - any branch:        build + push :<short-sha>
+#   - main:              also push :latest
+#   - pull requests:     build only (never push)
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  build-image:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+      - run:
+          name: Build image
+          command: |
+            SHORT_SHA=$(echo "$CIRCLE_SHA1" | cut -c1-7)
+            echo "$SHORT_SHA" > .short-sha
+            docker build \
+              -t "$IMAGE_NAME:$SHORT_SHA" \
+              -t "$IMAGE_NAME:branch-$CIRCLE_BRANCH" \
+              .
+      - run:
+          name: Push image (not on pull requests)
+          command: |
+            if [ "$CIRCLE_PULL_REQUEST" != "" ]; then
+              echo "Pull request - skipping push."
+              exit 0
+            fi
+            SHORT_SHA=$(cat .short-sha)
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker push "$IMAGE_NAME:$SHORT_SHA"
+            docker push "$IMAGE_NAME:branch-$CIRCLE_BRANCH"
+            if [ "$CIRCLE_BRANCH" = "main" ]; then
+              docker tag "$IMAGE_NAME:$SHORT_SHA" "$IMAGE_NAME:latest"
+              docker push "$IMAGE_NAME:latest"
+            fi
+
+workflows:
+  build-and-push:
+    jobs:
+      - test
+      - build-image:
+          requires: [test]
+          # runs on branches (pushes) and on PRs (build only)
+          filters:
+            branches:
+              only: /.*/
+            tags:
+              ignore: /.*/

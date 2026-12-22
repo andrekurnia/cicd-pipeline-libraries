@@ -1,0 +1,78 @@
+# =============================================================================
+# FILE    : 03-testing-quality/matrix-tests.yml
+# PURPOSE : Test across several Node versions with workflow `matrix`, and
+#           run integration tests against a Postgres service container.
+# USE FOR : Libraries / apps that must pass on several runtimes or need a DB.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# KEY IDEAS:
+#   - A job with `parameters:` can be expanded by the workflow into a matrix:
+#         - test:
+#             matrix:
+#               parameters:
+#                 node-version: ["18.20", "20.11", "22.4"]
+#     Each combination is a separate job in the workflow graph.
+#   - Inside the job, parameters are interpolated with << parameters.x >>
+#     (even inside `image:`).
+#   - Secondary `docker:` entries start service containers; they are reachable
+#     on localhost from the primary container.
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    parameters:
+      node-version:
+        type: string
+        default: "20.11"
+    docker:
+      - image: cimg/node:<< parameters.node-version >>
+    steps:
+      - checkout
+      - restore_cache:
+          keys:
+            - npm-deps-<< parameters.node-version >>-{{ checksum "package-lock.json" }}
+      - run:
+          name: Install and test on Node << parameters.node-version >>
+          command: |
+            node --version
+            npm ci
+            npm test -- --reporters=default --reporters=jest-junit
+      - store_test_results:
+          path: reports/
+      - store_artifacts:
+          path: coverage
+
+  integration:
+    docker:
+      - image: cimg/node:20.11
+      - image: cimg/postgres:16.4
+        environment:
+          POSTGRES_DB: app_test
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app_test_password
+    environment:
+      DATABASE_URL: postgres://app:app_test_password@localhost:5432/app_test
+    steps:
+      - checkout
+      - run: npm ci
+      - run:
+          name: Wait for Postgres
+          command: |
+            until nc -z localhost 5432; do echo "waiting for postgres..."; sleep 1; done
+      - run:
+          name: Integration tests
+          command: npm run test:integration
+
+workflows:
+  test-matrix:
+    jobs:
+      - test:
+          matrix:
+            parameters:
+              node-version: ["18.20", "20.11", "22.4"]
+      - integration:
+          filters:
+            branches:
+              only: [main]
+            tags:
+              ignore: /.*/

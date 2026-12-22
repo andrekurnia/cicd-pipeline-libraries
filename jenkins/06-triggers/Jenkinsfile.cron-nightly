@@ -1,0 +1,54 @@
+// =============================================================================
+// FILE:    Jenkinsfile.cron-nightly
+// PURPOSE: Runs a job on a schedule (e.g. nightly regression tests, reports,
+//          cleanups) instead of on code changes.
+// STAGES:  Nightly Regression
+// PLUGINS: Pipeline Aggregate. (Cron is built into Jenkins.)
+// CRON SYNTAX (5 fields):
+//   MINUTE HOUR DAY-OF-MONTH MONTH DAY-OF-WEEK
+//   H 2 * * 1-5   -> Monday-Friday, one hashed minute inside the 02:00 hour
+//   H = "hash": Jenkins spreads jobs across the hour/minute so hundreds of
+//   jobs do not all start at the exact same second.
+// TIMEZONE: prefix the expression with TZ=<zone> (see triggers block).
+// =============================================================================
+
+pipeline {
+    agent any
+
+    triggers {
+        // Runs Monday-Friday at a hashed minute between 02:00 and 02:59
+        // in Jakarta time (WIB). Remove the TZ line to use the controller's
+        // own timezone.
+        cron('TZ=Asia/Jakarta\nH 2 * * 1-5')
+    }
+
+    options {
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(daysToKeepStr: '30', numToKeepStr: '60'))
+        timestamps()
+    }
+
+    stages {
+        stage('Nightly Regression') {
+            steps {
+                echo "Nightly run triggered by timer at ${new Date()}"
+                sh './scripts/nightly-regression.sh'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            // Nightly failures are easy to miss - wire a notification here.
+            echo 'Nightly regression FAILED'
+        }
+        always {
+            cleanWs()
+        }
+    }
+}

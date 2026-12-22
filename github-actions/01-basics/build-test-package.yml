@@ -1,0 +1,60 @@
+# =============================================================================
+# WORKFLOW : build-test-package.yml
+# PURPOSE  : Classic CI: checkout -> install -> lint -> test -> build ->
+#            upload test report + build artifact.
+# USE FOR  : Any Node.js project (swap the commands for your stack).
+# TRIGGER  : push main, pull_request, manual (workflow_dispatch).
+# SETUP    : copy to .github/workflows/build-test-package.yml
+# KEY IDEA : artifacts are how jobs share or preserve files. v4 actions REQUIRE
+#            a unique `name` per artifact (important with matrix builds).
+# =============================================================================
+name: Build Test Package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test -- --reporter=junit --reporter-option=output=reports/junit.xml
+
+      - name: Upload test report (even if tests failed)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report
+          path: reports/junit.xml
+          if-no-files-found: ignore
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7

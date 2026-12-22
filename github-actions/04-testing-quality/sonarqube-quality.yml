@@ -1,0 +1,59 @@
+# =============================================================================
+# WORKFLOW : sonarqube-quality.yml
+# PURPOSE  : Run tests with coverage -> SonarQube/SonarCloud analysis ->
+#            wait for the Quality Gate and FAIL the workflow if it fails.
+# USE FOR  : Static analysis + quality gate enforcement.
+# TRIGGER  : push main, pull_request (SonarCloud decorates PRs automatically).
+# SETUP    : copy to .github/workflows/sonarqube-quality.yml
+# REQUIRED CONFIGURATION:
+#   - Repository variable  SONAR_HOST_URL  (e.g. https://sonarcloud.io)
+#   - Repository secret    SONAR_TOKEN
+#   - sonar-project.properties in the repo root (sonar.projectKey, etc.)
+#   - Action versions below are pinned; check the actions' releases pages
+#     periodically and bump them.
+# NOTE: fetch-depth: 0 gives Sonar the full git history for blame/new-code.
+# =============================================================================
+name: SonarQube Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sonar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test with coverage
+        run: npm test -- --coverage
+
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+
+      # Polls the SonarQube server for the gate result of this scan.
+      # The job fails when the gate status is not OK.
+      - name: SonarQube Quality Gate check
+        uses: SonarSource/sonarqube-quality-gate-action@v1
+        timeout-minutes: 10
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

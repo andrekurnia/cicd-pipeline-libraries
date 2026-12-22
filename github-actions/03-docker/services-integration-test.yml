@@ -1,0 +1,78 @@
+# =============================================================================
+# WORKFLOW : services-integration-test.yml
+# PURPOSE  : Run integration tests against real Postgres + Redis service
+#            containers managed by the runner (no docker-compose needed).
+# USE FOR  : Tests that need a database/cache but run on the host runner.
+# TRIGGER  : push main, pull_request.
+# SETUP    : copy to .github/workflows/services-integration-test.yml
+# HOW IT WORKS:
+#   - `services:` starts containers on the runner, publishes their ports on
+#     127.0.0.1, and (with --health-cmd) waits until healthy before steps run.
+#   - Steps then connect to localhost:5432 / localhost:6379 like normal.
+#   - Values under `env:` in a service are container environment variables
+#     (create DB user/password etc.), NOT workflow env for your steps.
+# =============================================================================
+name: Integration Tests (with services)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: app_test
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d app_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://app:app@localhost:5432/app_test
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Integration tests
+        run: npm run test:integration -- --reporter=junit --reporter-option=output=reports/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-integration
+          path: reports/junit.xml
+          if-no-files-found: ignore

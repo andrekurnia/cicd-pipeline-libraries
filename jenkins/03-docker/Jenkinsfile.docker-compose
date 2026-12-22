@@ -1,0 +1,60 @@
+// =============================================================================
+// FILE:    Jenkinsfile.docker-compose
+// PURPOSE: Runs integration tests against real services (database, queue,
+//          cache...) started with Docker Compose, then tears them down.
+// STAGES:  Start dependencies -> Integration Tests
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Workspace Cleanup.
+// PREREQUISITES ON THE AGENT:
+//   - Docker Engine + Docker Compose v2 (`docker compose`, not `docker-compose`).
+//   - Docker Compose v2.17+ for the `--wait` flag (waits until containers
+//     report healthy). On older versions remove --wait and add your own
+//     wait/health-check loop.
+//   - The repo must contain docker-compose.test.yml describing the services.
+// NOTE:    `down -v` in post { always } runs even when tests fail, so no
+//          containers or volumes are left behind on the agent.
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    environment {
+        COMPOSE_FILE = 'docker-compose.test.yml'
+        DB_HOST      = 'localhost'   // adjust to the ports published in the compose file
+    }
+
+    stages {
+        stage('Start dependencies') {
+            steps {
+                sh 'docker compose -f "$COMPOSE_FILE" up -d --wait'
+                sh 'docker compose -f "$COMPOSE_FILE" ps'
+            }
+        }
+
+        stage('Integration Tests') {
+            steps {
+                // Tests connect to the services on localhost:<published port>.
+                sh './scripts/integration-test.sh'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // -v removes named volumes too; --remove-orphans cleans renamed services.
+            sh 'docker compose -f "$COMPOSE_FILE" down -v --remove-orphans'
+            cleanWs()
+        }
+        failure { echo 'Integration tests failed - see console output.' }
+    }
+}

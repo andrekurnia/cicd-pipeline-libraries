@@ -1,0 +1,65 @@
+# =============================================================================
+# USE CASE : common/01-webapp-pages-cicd.yml
+# TIER     : COMMON - the most frequent real-world workflow (~80% of repos).
+# WHAT     : Web app CI/CD: lint -> test -> build -> publish to GitHub Pages.
+# REUSE    : copy to .github/workflows/<your-name>.yml in your repo; replace
+#            the npm scripts / output dir (here: dist) if needed.
+# PREREQUISITE: Settings -> Pages -> Source: "GitHub Actions".
+# HOW IT WORKS:
+#   - PRs run lint/test/build only (no deploy).
+#   - Pushes to main: test-build uploads the Pages artifact, then deploy-pages
+#     publishes it using OIDC (id-token: write + pages: write).
+#   - concurrency cancels superseded runs on the same ref.
+# =============================================================================
+name: Web App CI/CD (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build                     # -> ./dist
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: test-build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

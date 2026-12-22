@@ -1,0 +1,83 @@
+# =============================================================================
+# FILE    : 03-docker/build-push-acr.yml
+# PURPOSE : Build a Docker image and push it to Azure Container Registry (or
+#           any registry) using a service connection.
+# USE FOR : Any project that ships as a container image.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# PREREQUISITE: Project Settings -> Service connections -> New -> Docker
+#           Registry -> Azure Container Registry, name it `acr-service-connection`.
+# HOW IT WORKS:
+#   - Docker@2 does login + build + push in one task (command: buildAndPush).
+#   - Push only happens on non-PR builds; PR builds use command: build.
+#   - Tags: the commit SHA (immutable) + `latest` on main.
+# =============================================================================
+name: Docker Image CI (ACR)
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'   # CHANGE ME
+  imageRepository: 'my-service'                                # CHANGE ME
+  containerRegistry: 'myregistry.azurecr.io'                   # CHANGE ME (for info/logs)
+  tag: '$(Build.SourceVersion)'
+  isPullRequest: $[eq(variables['Build.Reason'], 'PullRequest')]
+
+stages:
+  - stage: Test
+    jobs:
+      - job: unit
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+            displayName: 'Test'
+
+  - stage: Image
+    dependsOn: Test
+    jobs:
+      - job: build_push
+        steps:
+          - task: Docker@2
+            displayName: 'Build image only (pull requests)'
+            condition: eq(variables['Build.Reason'], 'PullRequest')
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: build
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(tag)
+
+          - task: Docker@2
+            displayName: 'Build and push image (feature branches)'
+            condition: and(ne(variables['Build.Reason'], 'PullRequest'), ne(variables['Build.SourceBranch'], 'refs/heads/main'))
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(tag)
+
+          - task: Docker@2
+            displayName: 'Build and push image (main: SHA + latest)'
+            condition: and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(tag)
+                latest

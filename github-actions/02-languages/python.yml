@@ -1,0 +1,61 @@
+# =============================================================================
+# WORKFLOW : python.yml
+# STACK    : Python 3.12 + pytest
+# PURPOSE  : Install deps -> ruff lint -> pytest with JUnit XML -> wheel build.
+# SETUP    : copy to .github/workflows/python.yml
+# NOTES    : requirements-dev.txt should contain pytest, ruff, build.
+#            `cache: pip` in setup-python keys on requirements*.txt files.
+# =============================================================================
+name: Python CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest --junitxml=reports/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report
+          path: reports/junit.xml
+          if-no-files-found: ignore
+
+      - name: Package
+        run: python -m build --wheel --outdir dist
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheel
+          path: dist/*.whl

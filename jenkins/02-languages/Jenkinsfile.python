@@ -1,0 +1,75 @@
+// =============================================================================
+// FILE:    Jenkinsfile.python
+// PURPOSE: CI pipeline for a Python project, run inside the official
+//          python:3.12-slim Docker image, using pytest.
+// STAGES:  Install -> Lint -> Test -> Package
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, JUnit (bundled),
+//          Workspace Cleanup.
+// BEFORE YOU RUN:
+//   - Put test tooling in requirements-dev.txt (here: pytest, ruff, build).
+//   - tests must be runnable with `pytest`; junitxml gives Jenkins results.
+//   - `python -m build` needs a pyproject.toml (PEP 517) or setup.py.
+//   - `python -m venv` inside Docker may be overkill; packages are installed
+//     into the container, which is thrown away after the build.
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'python:3.12-slim'
+        }
+    }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    environment {
+        PYTHONDONTWRITEBYTECODE = '1'
+        PIP_DISABLE_PIP_VERSION_CHECK = '1'
+    }
+
+    stages {
+        stage('Install') {
+            steps {
+                sh '''
+                    python -m pip install --upgrade pip
+                    pip install --no-cache-dir -r requirements.txt
+                    pip install --no-cache-dir -r requirements-dev.txt
+                '''
+            }
+        }
+
+        stage('Lint') {
+            steps {
+                sh 'ruff check .'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh 'pytest --junitxml=reports/junit.xml'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                sh 'python -m build --wheel --outdir dist'
+                archiveArtifacts artifacts: 'dist/*.whl', fingerprint: true,
+                                 allowEmptyArchive: true
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Python pipeline failed - see console output.' }
+        always  { cleanWs() }
+    }
+}

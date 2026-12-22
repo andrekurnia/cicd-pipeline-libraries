@@ -1,0 +1,61 @@
+# =============================================================================
+# WORKFLOW : go.yml
+# STACK    : Go (version read from go.mod)
+# PURPOSE  : vet -> test with coverage -> static build -> artifact upload.
+# SETUP    : copy to .github/workflows/go.yml
+# NOTES    : `go-version-file: go.mod` keeps the CI Go version in sync with
+#            the module - no duplicate version to maintain.
+#            go test has no JUnit output; use gotestsum if you need reports:
+#              gotestsum --junitfile reports/junit.xml -- ./...
+# =============================================================================
+name: Go CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CGO_ENABLED: '0'
+      GOFLAGS: -mod=readonly
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: |
+          go test -v -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+      - name: Build
+        run: |
+          mkdir -p bin
+          go build -trimpath -ldflags="-s -w" -o bin/app ./cmd/app
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: bin/app

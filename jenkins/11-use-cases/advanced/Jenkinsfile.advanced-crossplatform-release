@@ -1,0 +1,102 @@
+// =============================================================================
+// FILE:    use-cases/advanced/Jenkinsfile.advanced-crossplatform-release
+// TIER:    ADVANCED - tag-driven multi-platform release.
+// USE CASE: Push a git tag v1.2.3 -> matrix builds an artifact on Linux,
+//           Windows and macOS agents in parallel -> collect all binaries ->
+//           generate SHA256 checksums -> publish a GitHub Release with gh CLI.
+// REUSE:   Use in a MULTIBRANCH Pipeline job. Replace the build commands in
+//           the matrix stage (scripts/build.sh / scripts\build.bat) and the
+//           release notes generation.
+// PLUGINS: Pipeline Aggregate, GitHub Branch Source (or similar),
+//          Workspace Cleanup.
+// PREREQUISITES:
+//   - Agents labeled linux-agent, windows-agent, mac-agent.
+//   - `gh` CLI installed on the agent running the Release stage (linux).
+//   - Secret-text credential "github-release-token" with repo write access.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    stages {
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+
+        stage('Build Matrix') {
+            when { buildingTag() }          // only release builds run the matrix
+            matrix {
+                agent { label "${PLATFORM}-agent" }
+                failFast true
+                axes {
+                    axis {
+                        name 'PLATFORM'
+                        values 'linux', 'windows', 'mac'
+                    }
+                }
+                stages {
+                    stage('Build Binary') {
+                        steps {
+                            script {
+                                // $PLATFORM is exported to the build script; make each
+                                // platform write a distinct filename (e.g. dist/app-linux)
+                                // so the unstash in Publish Release does not overwrite.
+                                if (isUnix()) {
+                                    sh './scripts/build.sh'
+                                } else {
+                                    bat 'scripts\\build.bat'
+                                }
+                            }
+                        }
+                        post {
+                            success {
+                                // One stash per cell - the name must be unique.
+                                stash name: "bin-${PLATFORM}", includes: 'dist/**'
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Publish Release') {
+            when { buildingTag() }
+            steps {
+                script {
+                    // Collect every matrix cell's binaries into this workspace.
+                    for (p in ['linux', 'windows', 'mac']) {
+                        unstash "bin-${p}"
+                    }
+                }
+                sh '''
+                    cd dist
+                    sha256sum * > SHA256SUMS.txt
+                    cat SHA256SUMS.txt
+                '''
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+                withCredentials([string(credentialsId: 'github-release-token', variable: 'GH_TOKEN')]) {
+                    sh '''
+                        gh release create "$TAG_NAME" dist/* \
+                            --repo "<ORG>/<REPO>" \
+                            --title "$TAG_NAME" \
+                            --generate-notes
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo "Release ${env.TAG_NAME ?: ''} failed." }
+        success { echo 'Release published.' }
+        always  { cleanWs() }
+    }
+}

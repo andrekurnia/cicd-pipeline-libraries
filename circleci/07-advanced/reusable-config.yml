@@ -1,0 +1,83 @@
+# =============================================================================
+# FILE    : 07-advanced/reusable-config.yml
+# PURPOSE : Stop repeating yourself in CircleCI: reusable `executors:` and
+#           `commands:`, each with their own `parameters:`.
+# USE FOR : Any repo with several similar jobs, or an org sharing config
+#           across projects (as an orb).
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# KEY IDEAS:
+#   - `executors:` = named environment definitions (image, resources) with
+#     optional parameters -> `executor: { name: node, version: "20.11" }`.
+#   - `commands:` = reusable steps with parameters -> call like a step:
+#     `- install_deps` (with `parameters:` if any).
+#   - Parameters are interpolated with << parameters.x >>.
+#   - ORBS are packaged, versioned configs shared across projects. They are
+#     declared at top level and pinned by version, e.g.:
+#         orbs:
+#           node: circleci/node@<version>
+#           slack: circleci/slack@<version>
+#     Versions come from the CircleCI Orb Registry (not shown here so this
+#     file has no external dependency). Anything you can write in
+#     executors/commands/jobs can be published as an orb.
+# =============================================================================
+version: 2.1
+
+executors:
+  node:
+    parameters:
+      version:
+        type: string
+        default: "20.11"
+    docker:
+      - image: cimg/node:<< parameters.version >>
+    resource_class: medium
+
+commands:
+  install_deps:
+    description: Restore the npm cache, run npm ci, save the cache
+    steps:
+      - restore_cache:
+          keys:
+            - npm-deps-{{ checksum "package-lock.json" }}
+            - npm-deps-
+      - run:
+          name: Install dependencies
+          command: npm ci
+      - save_cache:
+          key: npm-deps-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+            - node_modules
+
+jobs:
+  test:
+    executor:
+      name: node
+      version: "20.11"
+    steps:
+      - checkout
+      - install_deps
+      - run:
+          name: Test
+          command: npm test
+      - store_test_results:
+          path: reports/
+
+  build:
+    executor: node
+    steps:
+      - checkout
+      - install_deps
+      - run:
+          name: Build
+          command: npm run build
+      - store_artifacts:
+          path: dist
+          destination: dist
+
+workflows:
+  ci:
+    jobs:
+      - test
+      - build:
+          requires: [test]

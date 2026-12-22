@@ -1,0 +1,80 @@
+# =============================================================================
+# USE CASE : intermediate/02-monorepo-changes.yml
+# TIER     : INTERMEDIATE - monorepo pipeline that only builds what changed.
+# WHAT     : Shared hidden template + per-service jobs whose `rules: changes:`
+#            select the services whose folders (or shared libs) were touched.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; rename services in the
+#            templates/jobs and in the `changes:` lists.
+# PREREQUISITES: none.
+# HOW CHANGES ARE COMPUTED:
+#   - Merge request pipelines: git diff against the MR target branch base.
+#   - Branch pipelines:        git diff against the previous commit.
+#   - Tag pipelines:           `changes:` is always true.
+#   - New branch / first push: no previous commit -> treated as changed.
+# =============================================================================
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages:
+  - test
+
+.service_node:
+  image: node:20-alpine
+  before_script:
+    - cd "$SERVICE_DIR"
+    - npm ci
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - services/*/reports/
+    reports:
+      junit: services/*/reports/junit.xml
+
+api-test:
+  extends: .service_node
+  stage: test
+  variables:
+    SERVICE_DIR: services/api
+  script:
+    - npm test
+    - npm run build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - services/api/**/*
+        - libs/common/**/*
+        - .gitlab-ci.yml
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - services/api/**/*
+        - libs/common/**/*
+        - .gitlab-ci.yml
+    - if: $CI_COMMIT_TAG
+
+web-test:
+  extends: .service_node
+  stage: test
+  variables:
+    SERVICE_DIR: services/web
+  script:
+    - npm run lint
+    - npm test
+    - npm run build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - services/web/**/*
+        - libs/common/**/*
+        - .gitlab-ci.yml
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - services/web/**/*
+        - libs/common/**/*
+        - .gitlab-ci.yml
+    - if: $CI_COMMIT_TAG

@@ -1,0 +1,33 @@
+# =============================================================================
+# WORKFLOW : ci-minimal.yml
+# PURPOSE  : Smallest useful GitHub Actions workflow: checkout -> node -> test.
+# USE FOR  : First workflow in a repo, or testing runner/action availability.
+# TRIGGER  : push to main, every pull_request.
+# SETUP    : copy to .github/workflows/ci-minimal.yml
+# NOTES    : `permissions: contents: read` follows least privilege - the
+#            default GITHUB_TOKEN may be read/write depending on repo settings.
+# =============================================================================
+name: CI Minimal
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - run: npm ci
+      - run: npm test

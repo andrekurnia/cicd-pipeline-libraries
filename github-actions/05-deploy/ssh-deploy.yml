@@ -1,0 +1,66 @@
+# =============================================================================
+# WORKFLOW : ssh-deploy.yml
+# PURPOSE  : Build, upload build output to a server over SSH/rsync into a
+#            per-run release directory, then flip a `current` symlink atomically.
+# USE FOR  : VPS / bare-metal deployments without containers.
+# TRIGGER  : push main, manual.
+# SETUP    : copy to .github/workflows/ssh-deploy.yml
+# PREREQUISITES:
+#   - Secrets: SSH_PRIVATE_KEY (private deploy key), SSH_KNOWN_HOSTS
+#       (output of: ssh-keyscan -H your-server >> known_hosts)
+#   - Repository variables: SSH_HOST, SSH_USER, TARGET_DIR (e.g. /var/www/my-app)
+#   - The server path exists and is writable by SSH_USER.
+#   - ubuntu-latest runners include ssh, rsync and ssh-agent.
+# =============================================================================
+name: Deploy over SSH
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SSH_HOST: ${{ vars.SSH_HOST }}        # e.g. 203.0.113.10
+  SSH_USER: ${{ vars.SSH_USER }}        # e.g. deploy
+  TARGET_DIR: ${{ vars.TARGET_DIR }}    # e.g. /var/www/my-app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: ./scripts/build.sh           # must produce ./dist/
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Trust server host key
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Upload release and switch symlink
+        run: |
+          set -euo pipefail
+          RELEASE="$TARGET_DIR/releases/$GITHUB_RUN_NUMBER-$GITHUB_SHA"
+          REMOTE="$SSH_USER@$SSH_HOST"
+
+          ssh "$REMOTE" "mkdir -p '$RELEASE'"
+          rsync -az --delete dist/ "$REMOTE:$RELEASE/"
+
+          # Atomic switch: prepare the new symlink, then rename over `current`.
+          ssh "$REMOTE" \
+            "ln -sfn '$RELEASE' '$TARGET_DIR/current.tmp' && mv -T '$TARGET_DIR/current.tmp' '$TARGET_DIR/current'"
+
+          echo "Deployed $GITHUB_SHA to $RELEASE"

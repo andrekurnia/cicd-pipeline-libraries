@@ -1,0 +1,62 @@
+# =============================================================================
+# WORKFLOW : aws-s3-cloudfront.yml
+# PURPOSE  : Build a static site and sync ./dist to S3, then invalidate the
+#            CloudFront cache. Authenticates to AWS with OIDC - NO static
+#            AWS access keys are stored in GitHub.
+# USE FOR  : Static sites / SPAs hosted on S3 + CloudFront.
+# TRIGGER  : push main, manual.
+# SETUP    : copy to .github/workflows/aws-s3-cloudfront.yml
+# PREREQUISITES:
+#   - IAM role with a trust policy for GitHub OIDC:
+#       Federated principal token.actions.githubusercontent.com,
+#       audience sts.amazonaws.com, restricted to this repo/branch.
+#   - IAM permissions: s3:ListBucket, s3:PutObject, s3:DeleteObject on the
+#       bucket (+ cloudfront:CreateInvalidation on the distribution).
+#   - Repository variable  AWS_ROLE_ARN  (arn:aws:iam::123456789012:role/...)
+#   - Repository variables AWS_REGION, S3_BUCKET, CLOUDFRONT_DISTRIBUTION_ID
+#   - permissions: id-token: write is REQUIRED for OIDC.
+# =============================================================================
+name: Deploy Static Site (S3 + CloudFront)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  S3_BUCKET: ${{ vars.S3_BUCKET }}
+  CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      id-token: write        # required to request the OIDC token for AWS
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: ./scripts/build.sh           # must produce ./dist/
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Sync to S3
+        run: aws s3 sync dist/ "s3://${S3_BUCKET}/web/" --delete --exclude "*.map"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/*"

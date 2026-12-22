@@ -1,0 +1,66 @@
+# =============================================================================
+# FILE    : 06-triggers/schedule-cron.yml
+# PURPOSE : Add jobs that only run in scheduled (nightly) pipelines.
+# USE FOR : Nightly regression tests, dependency updates, report generation.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# HOW TO CREATE THE SCHEDULE (it is NOT defined in YAML):
+#   Project -> Build -> Pipeline schedules -> New schedule
+#     - Interval: custom cron `0 19 * * 0-4`
+#     - Cron timezone: UTC (default on GitLab.com), or pick Asia/Jakarta
+#     - Target branch: main
+#   The cron is evaluated in the schedule's timezone. With UTC, `0 19 * * 0-4`
+#   is 19:00 UTC Sunday-Thursday = 02:00 WIB (UTC+7) Monday-Friday.
+# KEY IDEAS:
+#   - A scheduled run is a normal pipeline whose $CI_PIPELINE_SOURCE is
+#     "schedule" - jobs opt in with `rules: if: $CI_PIPELINE_SOURCE == "schedule"`.
+#   - Regular CI jobs should exclude schedules (or they would re-run too).
+#   - The schedule's "Variables" tab passes extra variables to that run only.
+# =============================================================================
+stages:
+  - test
+  - nightly
+
+# Normal CI: everything EXCEPT scheduled pipelines
+lint-and-unit:
+  stage: test
+  image: node:20-alpine
+  script:
+    - npm ci
+    - npm run lint
+    - npm test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+# Only in scheduled pipelines
+nightly-e2e:
+  stage: nightly
+  image: mcr.microsoft.com/playwright:v1.47.0-jammy
+  script:
+    - npm ci
+    - npx playwright test
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - playwright-report/
+    reports:
+      junit: test-results/junit.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      variables:
+        NIGHTLY: "true"            # visible on the schedule dashboard
+        TEST_ENV: "staging"
+
+# Example: report something on every scheduled run
+nightly-report:
+  stage: nightly
+  needs: [nightly-e2e]
+  image: alpine:3.20
+  script:
+    - echo "Nightly finished for $CI_COMMIT_SHORT_SHA on $(date -u +%FT%TZ)"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always               # run even if nightly-e2e failed

@@ -1,0 +1,53 @@
+# =============================================================================
+# FILE    : 01-basics/ci-minimal.yml
+# PURPOSE : The smallest complete Azure Pipelines CI: lint -> test -> build
+#           -> publish artifact. Shows trigger, pool, variables, steps.
+# USE FOR : Any Node.js project - the "hello world" of azure-pipelines.yml.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# KEY IDEAS:
+#   - `trigger:` = CI on branch pushes   |  `pr:` = validation on PRs.
+#   - `pool: vmImage: ubuntu-latest` = Microsoft-hosted runner.
+#   - `variables:` are read with $(name) at RUNTIME.
+#   - `bash:` / `script:` / `pwsh:` are step shortcuts (no task needed).
+#   - PublishPipelineArtifact stores files for download / later stages.
+# =============================================================================
+name: Node CI
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  nodeVersion: '20.x'
+  buildConfiguration: 'production'
+
+steps:
+  - task: NodeTool@0
+    displayName: 'Install Node $(nodeVersion)'
+    inputs:
+      versionSpec: $(nodeVersion)
+
+  - bash: |
+      node --version
+      npm --version
+    displayName: 'Show tool versions'
+
+  - bash: |
+      npm ci
+      npm run lint
+      npm test
+      npm run build
+    displayName: 'Install, lint, test, build'
+    env:
+      NODE_ENV: $(buildConfiguration)
+
+  - publish: $(Build.SourcesDirectory)/dist
+    artifact: webapp
+    displayName: 'Publish build artifact'

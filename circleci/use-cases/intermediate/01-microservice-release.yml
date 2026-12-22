@@ -1,0 +1,150 @@
+# =============================================================================
+# USE CASE : intermediate/01-microservice-release.yml
+# TIER     : INTERMEDIATE - full release pipeline for one microservice.
+# WHAT     : Test -> build & push image (short-SHA tag) -> deploy staging
+#            + smoke test -> manual approval (hold) -> deploy production
+#            (auto-rollback on failure) -> Slack notification on success/fail.
+# REUSE    : copy to `.circleci/config.yml`; replace namespaces, deployment
+#            names and URLs.
+# PREREQUISITES (Contexts - Org Settings -> Contexts):
+#   context `kube-staging`    : IMAGE_NAME, REGISTRY_USER, REGISTRY_PASSWORD,
+#                               REGISTRY_HOST, KUBE_CONFIG_STAGING,
+#                               NAMESPACE, K8S_DEPLOYMENT, K8S_CONTAINER
+#   context `kube-production` : same keys with KUBE_CONFIG_PRODUCTION and
+#                               the production NAMESPACE
+#   context `notify`          : SLACK_WEBHOOK_URL
+#   Restrict each context to this project (context -> Security).
+# TRIGGERS:
+#   - branches other than main: test only (deploy jobs filtered to main)
+#   - main: full release workflow
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+      - store_test_results:
+          path: reports/
+
+  build-push:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+      - run:
+          name: Build and push image tagged with short SHA
+          command: |
+            SHORT_SHA=$(echo "$CIRCLE_SHA1" | cut -c1-7)
+            echo "$SHORT_SHA" > .short-sha
+            docker build -t "$IMAGE_NAME:$SHORT_SHA" .
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker push "$IMAGE_NAME:$SHORT_SHA"
+      - persist_to_workspace:
+          root: .
+          paths: [.short-sha]
+
+  deploy-staging:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - attach_workspace: { at: . }
+      - run:
+          name: Install kubectl
+          command: |
+            curl -fsSLo kubectl "https://dl.k8s.io/release/v1.30.4/bin/linux/amd64/kubectl"
+            chmod +x kubectl && sudo mv kubectl /usr/local/bin/kubectl
+      - run:
+          name: Deploy staging and wait for rollout
+          command: |
+            mkdir -p "$HOME/.kube"
+            printf '%s' "$KUBE_CONFIG_STAGING" | base64 -d > "$HOME/.kube/config"
+            chmod 600 "$HOME/.kube/config"
+            SHORT_SHA=$(cat .short-sha)
+            kubectl set image "deployment/$K8S_DEPLOYMENT" "$K8S_CONTAINER=$IMAGE_NAME:$SHORT_SHA" -n "$NAMESPACE"
+            if ! kubectl rollout status "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" --timeout=180s; then
+              kubectl rollout undo "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" || true
+              exit 1
+            fi
+      - run:
+          name: Smoke test staging
+          command: curl -fsS https://staging.example.com/health
+
+  deploy-production:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - attach_workspace: { at: . }
+      - run:
+          name: Install kubectl
+          command: |
+            curl -fsSLo kubectl "https://dl.k8s.io/release/v1.30.4/bin/linux/amd64/kubectl"
+            chmod +x kubectl && sudo mv kubectl /usr/local/bin/kubectl
+      - run:
+          name: Deploy production and wait for rollout
+          command: |
+            mkdir -p "$HOME/.kube"
+            printf '%s' "$KUBE_CONFIG_PRODUCTION" | base64 -d > "$HOME/.kube/config"
+            chmod 600 "$HOME/.kube/config"
+            SHORT_SHA=$(cat .short-sha)
+            kubectl set image "deployment/$K8S_DEPLOYMENT" "$K8S_CONTAINER=$IMAGE_NAME:$SHORT_SHA" -n "$NAMESPACE"
+            if ! kubectl rollout status "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" --timeout=180s; then
+              kubectl rollout undo "deployment/$K8S_DEPLOYMENT" -n "$NAMESPACE" || true
+              exit 1
+            fi
+
+  notify-success:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Slack success
+          command: |
+            TEXT="Release *PASSED* for \`${CIRCLE_SHA1:0:7}\` - <${CIRCLE_BUILD_URL}|open run>"
+            PAYLOAD=$(printf '{"attachments":[{"color":"#36a64f","text":"%s"}]}' "$TEXT")
+            curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+
+  notify-failure:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Slack failure
+          command: |
+            TEXT="Release *FAILED* for \`${CIRCLE_SHA1:0:7}\` - <${CIRCLE_BUILD_URL}|open run>"
+            PAYLOAD=$(printf '{"attachments":[{"color":"#cf222e","text":"%s"}]}' "$TEXT")
+            curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+
+workflows:
+  release:
+    jobs:
+      - test
+      - build-push:
+          requires: [test]
+          context: kube-staging
+          filters:
+            branches:
+              only: [main]
+      - deploy-staging:
+          requires: [build-push]
+          context: kube-staging
+      - hold:
+          type: approval
+          requires: [deploy-staging]
+      - deploy-production:
+          requires: [hold]
+          context: kube-production
+      - notify-success:
+          requires: [deploy-production]
+          context: notify
+          when: on_success
+      - notify-failure:
+          requires: [deploy-production]
+          context: notify
+          when: on_fail

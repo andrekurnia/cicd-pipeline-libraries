@@ -1,0 +1,58 @@
+# =============================================================================
+# FILE    : 02-languages/java-maven.yml
+# PURPOSE : Java CI pipeline with Maven: test -> package (jar) -> publish.
+# USE FOR : Spring Boot / plain Java projects built with Maven.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# FEATURES: .m2 cache, surefire JUnit results, jar artifact, optional Maven
+#           deploy to Azure Artifacts feed (commented).
+# =============================================================================
+name: Java Maven CI
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  javaVersion: '21'
+  mavenOpts: '-Dmaven.repo.local=$(Pipeline.Workspace)/.m2/repository'
+
+stages:
+  - stage: Build
+    jobs:
+      - job: maven
+        displayName: 'Test and package'
+        steps:
+          - task: JavaToolInstaller@0
+            displayName: 'Install JDK $(javaVersion)'
+            inputs:
+              versionSpec: $(javaVersion)
+              jdkArchitectureOption: x64
+              jdkSourceOption: PreInstalled
+
+          - task: Cache@2
+            displayName: 'Cache Maven repository'
+            inputs:
+              key: 'maven | "$(Agent.OS)" | pom.xml'
+              restoreKeys: 'maven | "$(Agent.OS)"'
+              path: $(Pipeline.Workspace)/.m2/repository
+
+          - task: Maven@4
+            displayName: 'mvn test + package'
+            inputs:
+              mavenPomFile: pom.xml
+              goals: 'verify'
+              options: '-B --no-transfer-progress $(mavenOpts)'
+              publishJUnitResults: true
+              testResultsFiles: '**/surefire-reports/TEST-*.xml'
+              javaHomeOption: JDKVersion
+              jdkVersionOption: '1.$(javaVersion)'
+
+          - publish: $(Build.SourcesDirectory)/target
+            artifact: jar
+            displayName: 'Publish target/ (jar)'

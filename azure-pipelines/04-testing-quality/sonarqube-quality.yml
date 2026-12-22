@@ -1,0 +1,69 @@
+# =============================================================================
+# FILE    : 04-testing-quality/sonarqube-quality.yml
+# PURPOSE : Run a SonarQube analysis and FAIL the pipeline when the Quality
+#           Gate does not pass.
+# USE FOR : Projects connected to SonarQube Cloud or SonarQube Server.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# PREREQUISITES:
+#   - Install the SonarSource extension (marketplace: "SonarQube" extension).
+#   - Create a SonarQube service connection named `sonar-service-connection`
+#     (Project Settings -> Service connections -> SonarQube).
+#   - Set sonarOrganization (Cloud) and sonarProjectKey below.
+# KEY IDEAS:
+#   - Prepare@6 downloads/configures the scanner; Analyze@6 runs it;
+#     Publish@6 polls the Quality Gate and sets the pipeline result.
+#   - `fetchDepth: 0` in the checkout step gives full git history so Sonar
+#     can compute "new code" correctly.
+# =============================================================================
+name: SonarQube Quality Gate
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  sonarServiceConnection: 'sonar-service-connection'   # CHANGE ME
+  sonarOrganization: 'my-sonar-org'                    # CHANGE ME (SonarQube Cloud)
+  sonarProjectKey: 'my-group_my-project'              # CHANGE ME
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    displayName: 'Checkout with full history'
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '20.x'
+
+  - bash: |
+      npm ci
+      npm test -- --coverage --coverageReporters=lcov
+    displayName: 'Run tests with coverage'
+
+  - task: SonarQubePrepare@6
+    displayName: 'Prepare SonarQube analysis'
+    inputs:
+      SonarQube: $(sonarServiceConnection)
+      scannerMode: cli
+      configMode: manual
+      cliProjectKey: $(sonarProjectKey)
+      cliProjectName: 'My Project'
+      extraProperties: |
+        sonar.organization=$(sonarOrganization)
+        sonar.sources=src
+        sonar.tests=test
+        sonar.javascript.lcov.reportPaths=coverage/lcov.info
+
+  - task: SonarQubeAnalyze@6
+    displayName: 'Run SonarQube analysis'
+
+  - task: SonarQubePublish@6
+    displayName: 'Publish Quality Gate result'
+    inputs:
+      pollingTimeoutSec: '300'

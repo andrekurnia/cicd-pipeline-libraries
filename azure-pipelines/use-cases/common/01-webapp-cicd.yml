@@ -1,0 +1,69 @@
+# =============================================================================
+# USE CASE : common/01-webapp-cicd.yml
+# TIER     : COMMON - the most frequent real-world pipeline (~80% of repos).
+# WHAT     : Web app CI/CD: lint -> test -> build -> publish dist artifact
+#            -> deploy to staging on main.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; replace the npm
+#            scripts, artifact name and the deploy step with your own.
+# PREREQUISITE: none for build/test; for deploy create an Environment named
+#            `staging` (Pipelines -> Environments -> New environment).
+# HOW IT WORKS:
+#   - PRs and feature branches: test + build only (no deploy).
+#   - main: Build stage publishes `dist`, Deploy stage downloads the SAME
+#     artifact (build once, deploy many) and runs inside environment `staging`.
+# =============================================================================
+name: Web App CI/CD
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  nodeVersion: '20.x'
+
+stages:
+  - stage: Build
+    displayName: 'Lint, test, build'
+    jobs:
+      - job: build
+        timeoutInMinutes: 20
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - bash: |
+              npm ci
+              npm run lint
+              npm test
+              npm run build
+            displayName: 'Install, lint, test, build'
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: dist
+            displayName: 'Publish dist'
+
+  - stage: Deploy
+    displayName: 'Deploy to staging'
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: deploy_staging
+        displayName: 'Deploy staging'
+        environment: staging
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: dist
+                - bash: |
+                    echo "Artifact contents:"
+                    ls -la "$(Pipeline.Workspace)/dist"
+                    # Replace with your real upload, e.g.:
+                    # az storage blob upload-batch -d '$web' -s "$(Pipeline.Workspace)/dist" --overwrite
+                  displayName: 'Deploy artifact'

@@ -1,0 +1,79 @@
+# =============================================================================
+# FILE    : 06-triggers/tag-release.yml
+# PURPOSE : Tag-driven release: push a tag v1.4.0 -> build artifacts ->
+#           create a GitHub Release with the assets.
+# USE FOR : Versioned libraries / CLIs / services.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+#           Then: git tag v1.4.0 && git push origin v1.4.0
+# PREREQUISITES:
+#   - Env var GITHUB_TOKEN (PAT with repo scope, or a fine-grained token)
+#     in project settings or a restricted context.
+#   - Insert your org/repo in the gh release step.
+# KEY IDEAS:
+#   - Tags are filtered separately from branches:
+#         filters:
+#           tags:
+#             only: /^v\d+\.\d+\.\d+$/
+#           branches:
+#             ignore: /.*/          # tag pipelines only
+#   - In tag pipelines $CIRCLE_TAG holds the tag; $CIRCLE_BRANCH is empty.
+#   - `gh` CLI is installed via the official release tarball (pinned).
+# =============================================================================
+version: 2.1
+
+jobs:
+  build:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run:
+          name: Build release tarball
+          command: |
+            npm ci
+            npm run build
+            tar -czf "app-${CIRCLE_TAG}.tar.gz" -C dist .
+      - persist_to_workspace:
+          root: .
+          paths:
+            - "app-*.tar.gz"
+
+  release:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install gh CLI
+          command: |
+            curl -fsSLo gh.tar.gz "https://github.com/cli/cli/releases/download/v2.54.0/gh_2.54.0_linux_amd64.tar.gz"
+            tar xzf gh.tar.gz
+            sudo mv gh_2.54.0_linux_amd64/bin/gh /usr/local/bin/gh
+            gh --version
+      - run:
+          name: Create GitHub Release
+          command: |
+            gh release create "$CIRCLE_TAG" "app-${CIRCLE_TAG}.tar.gz" \
+              --repo "<OWNER>/<REPO>" \
+              --title "$CIRCLE_TAG" \
+              --generate-notes
+          environment:
+            GH_TOKEN: ${GITHUB_TOKEN}
+
+workflows:
+  release:
+    jobs:
+      - build:
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+      - release:
+          requires: [build]
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v\d+\.\d+\.\d+$/

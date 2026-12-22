@@ -1,0 +1,84 @@
+# =============================================================================
+# FILE    : 05-deploy/environment-promotion.yml
+# PURPOSE : Build once, deploy to staging automatically, then promote the SAME
+#           artifact to production behind an approval gate.
+# USE FOR : Any app that needs a staging -> production promotion flow.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# PREREQUISITES:
+#   - Environments `staging` and `production` (Pipelines -> Environments ->
+#     New environment). On `production`: ... -> Approvals and checks ->
+#     Approvals -> add approvers (and a business-hours check if wanted).
+#   - The pipeline must be allowed to target the environment (first run asks
+#     or grants automatically for the creating user).
+# KEY IDEAS:
+#   - `- deployment:` job + `environment:` -> Azure pauses at production until
+#     an approver clicks Approve (approvals live on the environment, not YAML).
+#   - `download: current` pulls the artifact published by the Build stage -
+#     the same build is deployed to both environments (build once, deploy many).
+#   - `dependsOn` chains stages: Staging -> Production.
+# =============================================================================
+name: Environment Promotion
+
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Build
+    displayName: 'Build artifact'
+    jobs:
+      - job: build
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+              npm run build
+            displayName: 'Build'
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: dist
+            displayName: 'Publish dist'
+
+  - stage: DeployStaging
+    displayName: 'Deploy to staging'
+    dependsOn: Build
+    jobs:
+      - deployment: deploy_staging
+        displayName: 'Deploy staging'
+        environment: staging
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: dist
+                  displayName: 'Download artifact'
+                - bash: |
+                    echo "Deploying $(Pipeline.Workspace)/dist to staging"
+                    # ./scripts/deploy.sh staging "$(Pipeline.Workspace)/dist"
+                  displayName: 'Deploy'
+
+  - stage: DeployProduction
+    displayName: 'Deploy to production'
+    dependsOn: DeployStaging
+    condition: succeeded()
+    jobs:
+      - deployment: deploy_production
+        displayName: 'Deploy production'
+        environment: production          # approvals configured here in Azure
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: dist
+                  displayName: 'Download artifact'
+                - bash: |
+                    echo "Deploying $(Pipeline.Workspace)/dist to production"
+                    # ./scripts/deploy.sh production "$(Pipeline.Workspace)/dist"
+                  displayName: 'Deploy'

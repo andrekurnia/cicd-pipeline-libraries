@@ -1,0 +1,82 @@
+# =============================================================================
+# FILE    : 06-triggers/tag-release-and-chaining.yml
+# PURPOSE : Extra trigger types: tag triggers (v*), pipeline-completion
+#           triggers (`resources: pipelines:`), and a GitHub Release created
+#           from the tag pipeline.
+# USE FOR : Versioned releases and pipelines that run after another pipeline.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+#           Push a tag: git tag v1.4.0 && git push origin v1.4.0
+# NOTE    : Schedules are covered in 01-basics/parameters-and-triggers.yml.
+# KEY IDEAS:
+#   - `trigger: branches: include: [main]` + `tags: include: ['v*']`
+#     (you can also exclude: tags: exclude: ['*'] to disable tag CI).
+#   - In tag pipelines `$(Build.SourceBranch)` is `refs/tags/v1.4.0`;
+#     `$BUILD_SOURCEBRANCHNAME` = `v1.4.0`; `Build.SourceBranchName` too.
+#   - `resources: pipelines:` triggers this pipeline when another named
+#     pipeline finishes (the YAML equivalent of the classic "build completion
+#     trigger"). Combine with `condition: succeeded()` on stages if needed.
+#   - `gh release create` needs a GitHub token: map a secret variable
+#     `GITHUB_TOKEN` via env (personal access token with repo scope).
+# =============================================================================
+name: Tag Release
+
+trigger:
+  branches:
+    include: [main]
+  tags:
+    include: ['v*']
+
+# Run this pipeline after "Upstream Build" completes on the same branch.
+# Comment out if you only want tag/branch triggers.
+resources:
+  pipelines:
+    - pipeline: upstream
+      source: 'Upstream Build'          # CHANGE ME: exact pipeline name
+      trigger:
+        branches:
+          include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  isTag: $[startsWith(variables['Build.SourceBranch'], 'refs/tags/')]
+  tagName: $[replace(variables['Build.SourceBranch'], 'refs/tags/', '')]
+
+stages:
+  - stage: Package
+    displayName: 'Package release binaries'
+    condition: and(succeeded(), eq(variables['isTag'], 'True'))
+    jobs:
+      - job: package
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm run build
+              tar -czf "app-$(tagName).tar.gz" -C dist .
+              echo "Built app-$(tagName).tar.gz"
+            displayName: 'Build package for $(tagName)'
+          - publish: $(Build.SourcesDirectory)/app-$(tagName).tar.gz
+            artifact: release-pkg
+            displayName: 'Publish release package'
+
+  - stage: Release
+    displayName: 'Create GitHub Release'
+    dependsOn: Package
+    condition: succeeded()
+    jobs:
+      - job: github_release
+        steps:
+          - download: current
+            artifact: release-pkg
+          - bash: |
+              gh release create "$(tagName)" "$(Pipeline.Workspace)/release-pkg/app-$(tagName).tar.gz" \
+                --repo "<OWNER>/<REPO>" \
+                --title "$(tagName)" \
+                --generate-notes
+            displayName: 'gh release create $(tagName)'
+            env:
+              GH_TOKEN: $(GITHUB_TOKEN)      # secret variable; map via env, never inline

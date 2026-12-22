@@ -1,0 +1,56 @@
+// =============================================================================
+// FILE:    Jenkinsfile.lockable-resource
+// PURPOSE: Ensures only ONE build at a time runs a critical section, even
+//          across different jobs, using a named Lockable Resource.
+//          Example: only one deploy/migration may touch production at once.
+// STAGES:  Prepare -> Migrate Database (locked) -> Deploy
+// PLUGINS: Pipeline Aggregate, Lockable Resources plugin.
+// PREREQUISITES:
+//   - Manage Jenkins -> System -> Lockable Resources Manager: define a
+//     resource named exactly 'production-db-migration'.
+// HOW IT BEHAVES:
+//   - lock('name') { ... } waits until the resource is free, then holds it
+//     for the duration of the block (across all jobs using the same name).
+//   - If the resource stays busy longer than the step timeout, the build fails.
+//   - disableConcurrentBuilds() only serialises THIS job; the lock also
+//     serialises OTHER jobs that lock the same resource.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    stages {
+        stage('Prepare') {
+            steps {
+                // Parallel-safe work: runs without holding the lock.
+                sh './scripts/prepare.sh'
+            }
+        }
+
+        stage('Migrate Database') {
+            steps {
+                lock('production-db-migration') {
+                    echo "Acquired lock - running migration for build ${env.BUILD_NUMBER}"
+                    sh './scripts/migrate.sh'
+                }   // lock released here, even if migrate.sh failed
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh './scripts/deploy.sh'
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Deployment or migration failed.' }
+        always  { cleanWs() }
+    }
+}

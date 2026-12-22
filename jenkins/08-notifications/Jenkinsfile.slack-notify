@@ -1,0 +1,58 @@
+// =============================================================================
+// FILE:    Jenkinsfile.slack-notify
+// PURPOSE: Sends a Slack message with different colors for success, failure,
+//          unstable and aborted builds.
+// STAGES:  Build -> Test (short example; notifications are in post)
+// PLUGINS: Pipeline Aggregate, Slack Notification plugin.
+// PREREQUISITES:
+//   - A Slack app/bot configured in Manage Jenkins -> System ->
+//     Slack (workspace, channel, and a bot token credential).
+//   - The bot must be invited to the target channel (#ci-builds below).
+// BEFORE YOU RUN: set SLACK_CHANNEL to your channel.
+// COLORS: 'good' = green, 'warning' = yellow, 'danger' = red (or any hex '#ff0000').
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        timestamps()
+    }
+
+    environment {
+        SLACK_CHANNEL = '#ci-builds'   // CHANGE ME
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+    }
+
+    post {
+        success  { script { sendSlackResult('good',    'SUCCEEDED') } }
+        unstable { script { sendSlackResult('warning', 'UNSTABLE')  } }
+        aborted  { script { sendSlackResult('#808080', 'ABORTED')   } }
+        failure  { script { sendSlackResult('danger',  'FAILED')    } }
+    }
+}
+
+// Helper defined OUTSIDE the pipeline block. Jenkinsfiles are Groovy scripts
+// with a top-level `pipeline` call, so helper methods can live after it.
+// Call helpers from post/steps wrapped in `script { }`.
+def sendSlackResult(String color, String status) {
+    slackSend(
+        channel: env.SLACK_CHANNEL,
+        color  : color,
+        message: "${status}: ${env.JOB_NAME} #${env.BUILD_NUMBER} (<${env.BUILD_URL}|Open build>)"
+    )
+}

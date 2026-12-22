@@ -1,0 +1,69 @@
+// =============================================================================
+// FILE:    Jenkinsfile.build-test-package
+// PURPOSE: Classic CI pipeline: checkout -> build -> test -> package & archive.
+// USE FOR: Any project with build/test/package shell scripts in the repo.
+// TRIGGER: Manual, or add a `triggers {}` block (see 06-triggers/).
+// PLUGINS: Pipeline Aggregate (workflow-aggregator), JUnit (bundled),
+//          Timestamper (for `timestamps()` option), Workspace Cleanup.
+// BEFORE YOU RUN:
+//   1. Replace <ORG>/<REPO> and <GIT_CREDENTIALS_ID>.
+//   2. Replace the ./scripts/*.sh commands with your real build commands.
+//   3. Adjust 'dist/**' and 'reports/junit/*.xml' to match your project.
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')                                  // abort if stuck
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
+        timestamps()                                                        // prefix log lines with time
+    }
+
+    parameters {
+        string(name: 'BRANCH', defaultValue: 'main', description: 'Git branch to build')
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                // `git` step = simpler alternative to `checkout scm` when you
+                // need a specific branch/repo that differs from the job config.
+                git branch: params.BRANCH,
+                    url: 'https://github.com/<ORG>/<REPO>.git',
+                    credentialsId: '<GIT_CREDENTIALS_ID>'
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+            post {
+                // Stage-level post: always publish test results, even on failure.
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                sh './scripts/package.sh'
+                archiveArtifacts artifacts: 'dist/**', fingerprint: true
+            }
+        }
+    }
+
+    post {
+        success { echo 'Pipeline succeeded.' }
+        failure { echo 'Pipeline failed - check the console output.' }
+        always  { cleanWs() }   // wipe workspace to keep agents tidy
+    }
+}

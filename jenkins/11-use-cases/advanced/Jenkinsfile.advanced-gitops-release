@@ -1,0 +1,91 @@
+// =============================================================================
+// FILE:    use-cases/advanced/Jenkinsfile.advanced-gitops-release
+// TIER:    ADVANCED - GitOps release: CI never touches the cluster directly.
+// USE CASE: Test -> build & push image -> clone the GitOps repo -> bump the
+//           image tag in the production overlay (kustomize) -> commit & push.
+//           Argo CD / Flux watches the GitOps repo and reconciles the cluster.
+// REUSE:   Replace IMAGE_REPO, GITOPS_REPO_URL, credential ID, overlay path.
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, SSH Agent, JUnit (bundled),
+//          Workspace Cleanup.
+// PREREQUISITES:
+//   - `kustomize` v5+ installed on the agent.
+//   - Jenkins SSH credential "gitops-deploy-key" = deploy key with WRITE
+//     access to the GitOps repo.
+//   - The GitOps repo has kustomization.yaml using image name "my-service".
+//   - Argo CD Application with automated sync on that overlay.
+// ROLLBACK: git revert the GitOps commit (or `argocd app rollback` in the
+//           Argo CD UI). The cluster state is always the git history.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    environment {
+        REGISTRY_URL          = 'https://ghcr.io'
+        IMAGE_REPO            = 'ghcr.io/my-org/my-service'      // CHANGE ME
+        IMAGE_NAME            = 'my-service'                      // name in kustomization.yaml
+        OVERLAY_PATH          = 'overlays/production'             // in the GitOps repo
+        GITOPS_REPO_URL       = 'git@github.com:my-org/k8s-gitops.git'  // CHANGE ME
+        DOCKER_CREDENTIALS_ID = 'registry-credentials'
+        GITOPS_SSH_CREDENTIAL = 'gitops-deploy-key'
+    }
+
+    stages {
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+        }
+
+        stage('Build & Push Image') {
+            steps {
+                script {
+                    env.DEPLOY_TAG = (env.GIT_COMMIT ?: env.BUILD_NUMBER).take(7)
+                    docker.withRegistry(env.REGISTRY_URL, env.DOCKER_CREDENTIALS_ID) {
+                        docker.build("${env.IMAGE_REPO}:${env.DEPLOY_TAG}").push()
+                    }
+                }
+            }
+        }
+
+        stage('Update GitOps Manifests') {
+            steps {
+                sshagent(credentials: [env.GITOPS_SSH_CREDENTIAL]) {
+                    sh '''
+                        set -eu
+                        rm -rf gitops-out
+                        git clone "$GITOPS_REPO_URL" gitops-out
+                        cd gitops-out
+
+                        (cd "$OVERLAY_PATH" && kustomize edit set image \
+                            "$IMAGE_NAME=$IMAGE_REPO:$DEPLOY_TAG")
+
+                        git config user.name  "jenkins-ci"
+                        git config user.email "jenkins-ci@example.com"
+                        git add "$OVERLAY_PATH"
+
+                        if git diff --cached --quiet; then
+                            echo "Manifests already point at $DEPLOY_TAG - nothing to commit."
+                        else
+                            git commit -m "deploy($IMAGE_NAME): $DEPLOY_TAG"
+                            git push origin HEAD:main
+                            echo "Pushed GitOps change - Argo CD will sync shortly."
+                        fi
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success { echo "Image ${env.IMAGE_REPO}:${env.DEPLOY_TAG} committed to GitOps repo." }
+        failure { echo 'GitOps release failed - production overlay was NOT changed.' }
+        always  { cleanWs() }
+    }
+}

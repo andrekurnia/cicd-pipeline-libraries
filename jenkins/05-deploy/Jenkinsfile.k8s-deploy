@@ -1,0 +1,88 @@
+// =============================================================================
+// FILE:    Jenkinsfile.k8s-deploy
+// PURPOSE: Deploys a new image tag to a Kubernetes Deployment with
+//          `kubectl set image`, waits for the rollout, and automatically
+//          rolls back if the rollout does not become healthy.
+// STAGES:  Deploy
+// PLUGINS: Pipeline Aggregate, Credentials Binding (bundled with Pipeline),
+//          Workspace Cleanup.
+// PREREQUISITES:
+//   - `kubectl` installed on the agent(s) matching the agent label.
+//   - One Jenkins "Secret file" credential per environment containing a valid
+//     kubeconfig, named  kubeconfig-<environment>  (e.g. kubeconfig-staging,
+//     kubeconfig-production).
+// BEFORE YOU RUN: adjust IMAGE_REPO, DEPLOYMENT, CONTAINER, NAMESPACE_PREFIX
+//   and the credential naming convention to match your cluster.
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 15, unit: 'MINUTES')
+        disableConcurrentBuilds()      // never deploy twice at the same time
+        timestamps()
+    }
+
+    parameters {
+        choice(name: 'ENVIRONMENT', choices: ['staging', 'production'],
+               description: 'Cluster/environment to deploy to')
+        string(name: 'IMAGE_TAG', defaultValue: '',
+               description: 'Image tag to deploy. Leave empty to use the current build number.')
+    }
+
+    environment {
+        IMAGE_REPO        = 'ghcr.io/my-org/my-app'
+        DEPLOYMENT        = 'my-app'
+        CONTAINER         = 'my-app'
+        NAMESPACE         = "my-app-${params.ENVIRONMENT}"
+    }
+
+    stages {
+        stage('Deploy') {
+            steps {
+                // The file credential is exported as $KUBECONFIG for the block.
+                withCredentials([file(
+                    credentialsId: "kubeconfig-${params.ENVIRONMENT}",
+                    variable: 'KUBECONFIG'
+                )]) {
+                    script {
+                        // Explicit tag wins; otherwise deploy this build's number.
+                        def tag = params.IMAGE_TAG?.trim() ? params.IMAGE_TAG.trim() : env.BUILD_NUMBER
+
+                        withEnv(["TAG=${tag}"]) {
+                            sh '''
+                                kubectl set image deployment/$DEPLOYMENT \
+                                    $CONTAINER=$IMAGE_REPO:$TAG -n $NAMESPACE
+
+                                kubectl rollout status deployment/$DEPLOYMENT \
+                                    -n $NAMESPACE --timeout=180s
+                            '''
+                            currentBuild.description = "${params.ENVIRONMENT} | ${env.IMAGE_REPO}:${tag}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            // Automatic rollback: return to the previous ReplicaSet revision.
+            // Runs only if the Deploy stage actually changed something.
+            withCredentials([file(
+                credentialsId: "kubeconfig-${params.ENVIRONMENT}",
+                variable: 'KUBECONFIG'
+            )]) {
+                sh '''
+                    kubectl rollout undo deployment/$DEPLOYMENT -n $NAMESPACE || true
+                    kubectl rollout status deployment/$DEPLOYMENT -n $NAMESPACE --timeout=120s || true
+                '''
+            }
+            echo 'Deployment failed - previous revision restored.'
+        }
+        success {
+            echo "Deployed ${env.IMAGE_REPO} to ${params.ENVIRONMENT} successfully."
+        }
+    }
+}

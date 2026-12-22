@@ -1,0 +1,76 @@
+// =============================================================================
+// FILE:    Jenkinsfile.coverage-reports
+// PURPOSE: Runs tests, publishes JUnit results, publishes a JaCoCo coverage
+//          trend in Jenkins, and exposes the HTML coverage report as a link
+//          on the build page. (Java/Maven example - same idea for other stacks.)
+// STAGES:  Test -> Publish Coverage Report
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, JUnit (bundled),
+//          JaCoCo plugin, HTML Publisher plugin, Workspace Cleanup.
+// BEFORE YOU RUN:
+//   - This example uses Maven + JaCoCo. For Gradle use `./gradlew test jacocoTestReport`
+//     and adjust the target/ paths (build/ instead of target/).
+//   - HTML Publisher often needs Jenkins CSP relaxed to render CSS/JS:
+//     Manage Jenkins -> Script Console, then run:
+//     System.setProperty("hudson.model.DirectoryBrowserSupport.CSP", "")
+//     The report still works without it, just unstyled.
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'maven:3.9-eclipse-temurin-17'
+            args '-v /root/.m2:/root/.m2'
+        }
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timestamps()
+    }
+
+    stages {
+        stage('Test') {
+            steps {
+                // test = unit tests; jacoco:report generates the HTML report
+                sh 'mvn -B clean test jacoco:report'
+            }
+            post {
+                always {
+                    // 1) Test results -> Jenkins "Tests" trend
+                    junit testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true
+
+                    // 2) JaCoCo -> Jenkins "Coverage" trend (needs jacoco.exec).
+                    //    Use `|| true`-style tolerance: missing exec makes this step fail,
+                    //    so only runs when tests executed.
+                    script {
+                        if (fileExists('target/jacoco.exec')) {
+                            jacoco execPattern:  'target/jacoco.exec',
+                                   classPattern: 'target/classes',
+                                   sourcePattern: 'src/main/java',
+                                   exclusionPattern: 'target/generated-sources/**'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Publish Coverage Report') {
+            steps {
+                publishHTML(target: [
+                    allowMissing          : true,
+                    alwaysLinkToLastBuild : true,
+                    keepAll               : true,
+                    reportDir             : 'target/site/jacoco',
+                    reportFiles           : 'index.html',
+                    reportName            : 'JaCoCo Coverage Report'
+                ])
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Tests or coverage failed.' }
+        always  { cleanWs() }
+    }
+}

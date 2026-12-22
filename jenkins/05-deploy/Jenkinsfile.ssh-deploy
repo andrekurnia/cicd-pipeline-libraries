@@ -1,0 +1,73 @@
+// =============================================================================
+// FILE:    Jenkinsfile.ssh-deploy
+// PURPOSE: Copies build output to a remote server over SSH using an
+//          SSH-agent-bound private key, into a per-build release folder, and
+//          switches a `current` symlink atomically (release + rollback friendly).
+// STAGES:  Build -> Deploy over SSH
+// PLUGINS: Pipeline Aggregate, SSH Agent plugin, Workspace Cleanup.
+// PREREQUISITES:
+//   - `ssh` and `rsync` installed on the agent.
+//   - Jenkins credential of type "SSH Username with private key" holding the
+//     deploy key (id below: <SSH_CREDENTIAL_ID>).
+//   - The remote user owns TARGET_DIR and its parent; TARGET_DIR exists.
+//   - Web server / app config points at $TARGET_DIR/current.
+// BEFORE YOU RUN: set DEPLOY_HOST, TARGET_DIR, SSH_CREDENTIAL_ID and the
+//   build script. Replace `accept-new` with a pre-seeded known_hosts in
+//   high-security environments.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        disableConcurrentBuilds()   // symlink flip must not race
+        timestamps()
+    }
+
+    environment {
+        DEPLOY_HOST      = 'deploy@203.0.113.10'        // CHANGE ME
+        TARGET_DIR       = '/var/www/my-app'
+        SSH_CREDENTIAL_ID = '<SSH_CREDENTIAL_ID>'       // CHANGE ME
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'      // must produce ./dist/
+            }
+        }
+
+        stage('Deploy over SSH') {
+            steps {
+                // sshagent starts ssh-agent and loads the key; ssh/rsync pick
+                // it up through SSH_AUTH_SOCK. The key never hits disk.
+                sshagent(credentials: [env.SSH_CREDENTIAL_ID]) {
+                    sh '''
+                        set -eu
+                        SSH_OPTS="-o StrictHostKeyChecking=accept-new -o BatchMode=yes"
+
+                        RELEASE="$TARGET_DIR/releases/$BUILD_NUMBER"
+
+                        ssh $SSH_OPTS "$DEPLOY_HOST" "mkdir -p '$RELEASE'"
+
+                        rsync -az --delete -e "ssh $SSH_OPTS" \
+                            dist/ "$DEPLOY_HOST:$RELEASE/"
+
+                        # Atomic switch: new symlink + rename replaces old in one step.
+                        ssh $SSH_OPTS "$DEPLOY_HOST" \
+                            "ln -sfn '$RELEASE' '$TARGET_DIR/current.tmp' && mv -T '$TARGET_DIR/current.tmp' '$TARGET_DIR/current'"
+                    '''
+                    script {
+                        currentBuild.description = "Deployed build ${env.BUILD_NUMBER} to ${env.DEPLOY_HOST}"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'SSH deployment failed - check connectivity and permissions.' }
+        success { echo 'Deployment finished.' }
+    }
+}

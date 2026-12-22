@@ -1,0 +1,38 @@
+# =============================================================================
+# FILE    : 09-advanced/parent-pipeline.yml
+# PURPOSE : Parent pipeline that triggers a CHILD pipeline from another YAML
+#           file and waits for its result (`strategy: depend`).
+# USE FOR : Splitting a large monorepo / multi-service pipeline into separate
+#           pipeline graphs (one child per service or per component).
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`, and the child file to
+#           `ci/child-pipeline.yml` (see child-pipeline.yml in this folder).
+# KEY IDEAS:
+#   - `trigger: include: local:` starts a new pipeline using that file.
+#   - `strategy: depend` makes the parent wait and copy the child's status
+#     (without it the parent trigger job succeeds immediately).
+#   - Variables defined in the trigger job are passed to the child pipeline.
+#   - The child pipeline is visible as a separate pipeline linked from the
+#     parent's bridge job; its jobs do not share the parent's stages/artifacts.
+#   - `rules: changes:` on the trigger job decides WHICH children to run
+#     (classic monorepo pattern).
+# =============================================================================
+stages:
+  - triggers
+
+trigger-api:
+  stage: triggers
+  trigger:
+    include:
+      - local: ci/child-pipeline.yml
+    strategy: depend
+  variables:
+    SERVICE: api
+    SERVICE_DIR: services/api
+    RULES_FILE: ci/api.rules.yml     # child can `include:` per-service rules
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - services/api/**/*
+        - ci/child-pipeline.yml
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG

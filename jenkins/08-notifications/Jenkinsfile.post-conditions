@@ -1,0 +1,79 @@
+// =============================================================================
+// FILE:    Jenkinsfile.post-conditions
+// PURPOSE: Educational reference that demonstrates ALL Declarative `post`
+//          conditions, which ones run when, and what usually goes in each.
+// STAGES:  A single stage that runs your test script.
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Workspace Cleanup.
+// HOW TO READ THE LOG: run this job and compare the echoed condition names
+//          with the build result. `cleanup` ALWAYS runs last, after every
+//          other matching condition.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        timestamps()
+    }
+
+    stages {
+        stage('Run Tests') {
+            steps {
+                sh './scripts/test.sh'
+                junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+            }
+        }
+    }
+
+    post {
+        // Runs every time, whatever the result. Put cleanup/publishing here.
+        always {
+            echo 'POST always: runs for every build result'
+            archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+        }
+
+        // Only when the build is SUCCESS.
+        success {
+            echo 'POST success: build is green'
+        }
+
+        // Completed, but marked UNSTABLE (e.g. tests had failures that were
+        // recorded as unstable, or a step called unstable()).
+        unstable {
+            echo 'POST unstable: build finished with warnings'
+        }
+
+        // Completed as FAILURE.
+        failure {
+            echo 'POST failure: build is red'
+        }
+
+        // Manually cancelled or the approval input was rejected.
+        aborted {
+            echo 'POST aborted: build was cancelled'
+        }
+
+        // Result differs from the previous build of the same job.
+        changed {
+            echo 'POST changed: result changed since last build'
+        }
+
+        // Previous build was FAILURE or UNSTABLE, this one is SUCCESS.
+        fixed {
+            echo 'POST fixed: build is green again'
+        }
+
+        // Previous build was SUCCESS, this one is FAILURE or UNSTABLE.
+        regression {
+            echo 'POST regression: this build is worse than the last one'
+        }
+
+        // Runs after ALL other post conditions, regardless of result.
+        // Use it for the final cleanup you never want to miss.
+        cleanup {
+            echo 'POST cleanup: always the last post block to run'
+            cleanWs()
+        }
+    }
+}

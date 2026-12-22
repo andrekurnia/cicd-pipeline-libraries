@@ -1,0 +1,68 @@
+# =============================================================================
+# USE CASE : common/01-webapp-pages.yml
+# TIER     : COMMON - the most frequent real-world pipeline (~80% of repos).
+# WHAT     : Web app CI/CD: lint -> test -> build -> deploy to GitLab Pages.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; replace the npm
+#            scripts / output dir (here: dist) if needed.
+# PREREQUISITE: Pages is enabled by default on GitLab.com for public
+#            projects (and self-managed if enabled by admin). The `pages`
+#            job just needs to produce a `public/` folder artifact.
+# HOW IT WORKS:
+#   - MR pipelines run lint + test only.
+#   - Default branch: build puts `dist/` into the `pages` artifact -> GitLab
+#     publishes it at https://<namespace>.gitlab.io/<project>/.
+#   - GitLab Pages jobs are special: a job named `pages` (with `pages: true`
+#     in newer GitLab, or the artifact in `public/`) gets deployed.
+# =============================================================================
+stages:
+  - test
+  - build
+  - deploy
+
+default:
+  image: node:20-alpine
+  before_script:
+    - node --version && npm --version
+
+variables:
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.npm"
+
+cache:
+  key:
+    files: [package-lock.json]
+  paths:
+    - .npm/
+    - node_modules/
+
+test-build:
+  stage: test
+  script:
+    - npm ci --cache .npm --prefer-offline
+    - npm run lint
+    - npm test
+    - npm run build
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - dist/
+    reports:
+      junit: reports/junit.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+pages:
+  stage: deploy
+  needs: [test-build]
+  script:
+    - mkdir -p public
+    - cp -r dist/. public/
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - public/
+  environment:
+    name: production
+    url: $CI_PAGES_URL
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

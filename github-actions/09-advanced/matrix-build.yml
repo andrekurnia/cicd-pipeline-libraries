@@ -1,0 +1,69 @@
+# =============================================================================
+# WORKFLOW : matrix-build.yml
+# PURPOSE  : Matrix with `include:` and `exclude:` - the two features that
+#            turn a simple version grid into a precise build plan.
+# TRIGGER  : manual.
+# SETUP    : copy to .github/workflows/matrix-build.yml
+# HOW THE MATRIX IS COMPUTED:
+#   1. Base grid: os: [ubuntu-latest] x node: [18, 20, 22]  = 3 combos
+#   2. `exclude`: removes ubuntu-latest + node 18             = 2 combos left
+#   3. `include`:
+#        - { os: ubuntu-latest, node: 20, coverage: true }
+#            matches an existing combo -> ADDS the `coverage` key to it
+#        - { os: windows-latest, node: 20 }
+#            matches no combo -> CREATES a new combo
+#   4. Final: 3 jobs (ubuntu/20 +coverage, ubuntu/22, windows/20)
+# NOTE: an include entry that re-adds an excluded combo would bring it back.
+# =============================================================================
+name: Matrix Build (include / exclude)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['18', '20', '22']
+
+        exclude:
+          - os: ubuntu-latest
+            node: '18'
+
+        include:
+          - os: ubuntu-latest
+            node: '20'
+            coverage: true
+          - os: windows-latest
+            node: '20'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Coverage (only the combo that has coverage: true)
+        if: matrix.coverage == true
+        run: npm run test:coverage
+
+      - name: Upload report (unique name per combo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.os }}-node-${{ matrix.node }}
+          path: reports/
+          if-no-files-found: ignore

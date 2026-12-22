@@ -1,0 +1,65 @@
+# =============================================================================
+# FILE    : 09-advanced/pipeline-with-templates.yml
+# PURPOSE : A pipeline that calls a reusable steps template - the Azure
+#           Pipelines equivalent of a reusable workflow.
+# USE FOR : Enforcing one standard build across many repos/pipelines:
+#           keep templates in a shared repo and `extends:` them.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml` and place
+#           `build-steps-template.yml` at `templates/build-steps.yml`.
+# KEY IDEAS:
+#   - `- template: templates/build-steps.yml` expands the template's `steps:`
+#     inline at compile time. Pass values with `parameters:`.
+#   - Template paths are relative to the calling YAML file.
+#   - Templates from ANOTHER repo need `resources: repositories:` and a
+#     `@repositoryName` suffix on the template path (commented below).
+#   - `extends:` wraps a whole pipeline (stages) - a template with a
+#     `stages:` parameter and the calling file supplies stages.
+# =============================================================================
+name: Pipeline Using Templates
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+# resources:
+#   repositories:
+#     - repository: ci-templates
+#       type: git
+#       name: my-group/ci-templates
+#       ref: refs/tags/v1
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Build
+    displayName: 'Build and test'
+    jobs:
+      - job: build
+        displayName: 'Node build'
+        steps:
+          - checkout: self
+          - template: templates/build-steps.yml
+            parameters:
+              nodeVersion: '20.x'
+              runLint: true
+              workingDirectory: '$(System.DefaultWorkingDirectory)'
+          - publish: $(System.DefaultWorkingDirectory)/dist
+            artifact: dist
+            displayName: 'Publish dist'
+
+  - stage: Verify
+    displayName: 'Verify artifact'
+    dependsOn: Build
+    jobs:
+      - job: verify
+        steps:
+          - download: current
+            artifact: dist
+          - bash: |
+              ls -la "$(Pipeline.Workspace)/dist"
+              echo "Artifact from Build stage is available here."
+            displayName: 'List artifact contents'

@@ -1,0 +1,78 @@
+// =============================================================================
+// FILE:    use-cases/common/Jenkinsfile.common-docker-image-ci
+// TIER:    COMMON - container image pipeline for any app.
+// USE CASE: Test -> security scan -> build image tagged with the git SHA ->
+//           push to registry -> record the image digest.
+// REUSE:   Replace IMAGE_REPO, DOCKER_CREDENTIALS_ID, ./scripts/test.sh.
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, JUnit (bundled),
+//          Workspace Cleanup.
+// TAGS:    :<git-sha> (immutable, traceable) and :latest (only from main).
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    environment {
+        REGISTRY_URL          = 'https://ghcr.io'          // or https://index.docker.io/v1/
+        IMAGE_REPO            = 'ghcr.io/my-org/my-app'    // CHANGE ME
+        DOCKER_CREDENTIALS_ID = 'registry-credentials'     // CHANGE ME
+    }
+
+    stages {
+        stage('Test') {
+            steps {
+                sh './scripts/test.sh'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Scan Image') {
+            steps {
+                // Scan before pushing: fail fast on HIGH/CRITICAL CVEs.
+                sh 'docker build -t "$IMAGE_REPO:scan" .'
+                sh '''
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        aquasec/trivy:0.55.0 image \
+                        --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_REPO:scan"
+                '''
+            }
+        }
+
+        stage('Build and Push') {
+            steps {
+                script {
+                    // Short git SHA = immutable, traceable image tag.
+                    // GIT_COMMIT exists after checkout; fall back to build number.
+                    def shortSha = (env.GIT_COMMIT ?: env.BUILD_NUMBER).take(7)
+                    docker.withRegistry(env.REGISTRY_URL, env.DOCKER_CREDENTIALS_ID) {
+                        def image = docker.build("${env.IMAGE_REPO}:${shortSha}")
+                        image.push()
+
+                        // Floating tag only from the main line to avoid
+                        // "latest points at an old hotfix branch" surprises.
+                        if (env.BRANCH_NAME == 'main' || env.GIT_BRANCH == 'origin/main') {
+                            image.push('latest')
+                        }
+                    }
+                    currentBuild.description = "${env.IMAGE_REPO}:${shortSha}"
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Image CI failed - nothing was pushed.' }
+        always  { cleanWs() }
+    }
+}

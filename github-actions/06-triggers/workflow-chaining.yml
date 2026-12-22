@@ -1,0 +1,52 @@
+# =============================================================================
+# WORKFLOW : workflow-chaining.yml
+# PURPOSE  : Run a second workflow AFTER another workflow completes
+#            successfully (e.g. build workflow -> deploy workflow).
+# TRIGGER  : workflow_run - fires when the named workflow finishes.
+# SETUP    : copy to .github/workflows/workflow-chaining.yml
+#           `workflows:` must match the upstream workflow's `name:` EXACTLY.
+# KEY IDEAS:
+#   - github.event.workflow_run.conclusion == 'success' is the guard.
+#   - Download artifacts from the triggering run with download-artifact@v4
+#     using run-id + github-token (needs `actions: read` permission).
+#   - Check out the EXACT commit that was built via workflow_run.head_sha,
+#     not the default branch HEAD.
+#   - Alternative mechanisms:
+#       workflow_call   -> reusable workflow (direct, same run) -> 09-advanced/
+#       repository_dispatch / workflow_dispatch via `gh` -> cross-repo triggers
+# =============================================================================
+name: Deploy After Build
+
+on:
+  workflow_run:
+    workflows: ["Build Test Package"]     # exact `name:` of upstream workflow
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read          # read artifacts of the triggering workflow run
+
+jobs:
+  deploy:
+    # Skip if the upstream workflow failed, was cancelled, etc.
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Download artifact from the triggering run
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      - name: Deploy
+        run: ./scripts/deploy.sh staging dist

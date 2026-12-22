@@ -1,0 +1,73 @@
+// =============================================================================
+// FILE:    Jenkinsfile.kubernetes-agent
+// PURPOSE: Runs the pipeline in a dynamically created Kubernetes pod instead
+//          of a permanent Jenkins agent. Each stage can use a different
+//          container from the pod. The pod is deleted when the build ends.
+// STAGES:  Build -> Test
+// PLUGINS: Pipeline Aggregate, Kubernetes plugin.
+// PREREQUISITES:
+//   - A Kubernetes cloud configured in Manage Jenkins -> Clouds
+//     (namespace, credentials, Jenkins URL).
+//   - Enough RBAC for Jenkins to create/delete pods in that namespace.
+// HOW IT WORKS:
+//   - `yaml` describes extra containers; the plugin injects its own `jnlp`
+//     container that runs the Jenkins agent.
+//   - `container('maven') { ... }` runs the steps inside the maven container.
+//   - `defaultContainer 'maven'` would make maven the default for all steps,
+//     so you could skip container(...) wrappers.
+// =============================================================================
+
+pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: maven
+    image: maven:3.9-eclipse-temurin-17
+    command: ['sleep']
+    args: ['infinity']
+  - name: docker
+    image: docker:27
+    command: ['sleep']
+    args: ['infinity']
+'''
+        }
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                container('maven') {
+                    sh 'mvn -B -DskipTests clean package'
+                }
+            }
+        }
+
+        stage('Test') {
+            steps {
+                container('maven') {
+                    sh 'mvn -B test'
+                }
+            }
+            post {
+                always {
+                    junit testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Build in Kubernetes pod failed.' }
+        always  { echo "Pod for build ${env.BUILD_NUMBER} will be terminated by the plugin." }
+    }
+}

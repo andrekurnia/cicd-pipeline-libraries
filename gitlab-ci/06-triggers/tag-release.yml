@@ -1,0 +1,55 @@
+# =============================================================================
+# FILE    : 06-triggers/tag-release.yml
+# PURPOSE : When a `v*` tag is pushed, build the artifacts and create a
+#           GitLab Release (with asset links) automatically.
+# USE FOR : Versioned libraries / CLIs / services that publish releases.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+#           Then: git tag v1.4.0 && git push origin v1.4.0
+# KEY IDEAS:
+#   - Tag pipelines: $CI_COMMIT_TAG is set, $CI_COMMIT_BRANCH is empty.
+#   - `release:` is a job keyword that creates a Release object (Releases page)
+#     linked to the tag. It needs the `release-cli` image - the official
+#     `registry.gitlab.com/gitlab-org/release-cli` image provides it.
+#   - Asset links point at job artifacts by URL
+#     (${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/<path>) so the
+#     binaries are downloadable from the Releases page.
+#   - The release job needs the build job so artifacts exist first.
+# =============================================================================
+stages:
+  - build
+  - release
+
+build:
+  stage: build
+  image: node:20-alpine
+  script:
+    - npm ci
+    - npm run build
+    - tar -czf app-${CI_COMMIT_TAG}.tar.gz -C dist .
+  artifacts:
+    expire_in: 1 year
+    paths:
+      - app-*.tar.gz
+  rules:
+    - if: $CI_COMMIT_TAG
+
+release:
+  stage: release
+  needs: [build]
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  script:
+    - echo "Creating release for $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Release $CI_COMMIT_TAG"
+    description: |
+      Automated release for $CI_COMMIT_TAG ($CI_COMMIT_SHORT_SHA).
+
+      Pipeline: $CI_PIPELINE_URL
+    assets:
+      links:
+        - name: "app-${CI_COMMIT_TAG}.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/app-${CI_COMMIT_TAG}.tar.gz"
+          link_type: package
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/

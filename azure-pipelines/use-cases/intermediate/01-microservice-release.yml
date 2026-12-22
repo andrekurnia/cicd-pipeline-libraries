@@ -1,0 +1,140 @@
+# =============================================================================
+# USE CASE : intermediate/01-microservice-release.yml
+# TIER     : INTERMEDIATE - full release pipeline for one microservice.
+# WHAT     : Test -> build & push image to ACR (SHA tag) -> deploy staging
+#            + rollout check -> production deployment job behind environment
+#            approvals (auto-rollback on failure) -> Slack notification.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; replace registry,
+#            repository, namespaces and URLs.
+# PREREQUISITES:
+#   - Service connection `acr-service-connection` (Docker Registry -> ACR).
+#   - Secret variable `KUBE_CONFIG_STAGING` (base64 kubeconfig).
+#   - Environments `staging` and `production`; on `production` add
+#     Approvals and checks -> Approvals (this is the approval gate).
+#   - Secret variable `SLACK_WEBHOOK_URL`.
+# =============================================================================
+name: Microservice Release
+
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'
+  containerRegistry: 'myregistry.azurecr.io'
+  imageRepository: 'my-service'
+  imageTag: '$(Build.SourceVersion)'
+  k8sDeployment: 'my-service'
+  k8sContainer: 'my-service'
+  kubectlVersion: '1.30.4'
+  stagingNamespace: 'my-app-staging'
+  productionNamespace: 'my-app-production'
+
+stages:
+  - stage: Build
+    displayName: 'Test and push image'
+    jobs:
+      - job: build_push
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+            displayName: 'Test'
+          - task: Docker@2
+            displayName: 'Build and push image'
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(imageTag)
+
+  - stage: Staging
+    displayName: 'Deploy staging'
+    dependsOn: Build
+    jobs:
+      - deployment: deploy_staging
+        environment: staging
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: KubectlInstaller@0
+                  inputs:
+                    kubectlVersion: $(kubectlVersion)
+                - bash: |
+                    mkdir -p "$HOME/.kube"
+                    printf '%s' "$KUBE_CONFIG" | base64 -d > "$HOME/.kube/config"
+                    chmod 600 "$HOME/.kube/config"
+                  displayName: 'Write kubeconfig'
+                  env:
+                    KUBE_CONFIG: $(KUBE_CONFIG_STAGING)
+                - bash: |
+                    kubectl set image "deployment/$(k8sDeployment)" \
+                      "$(k8sContainer)=$(containerRegistry)/$(imageRepository):$(imageTag)" \
+                      -n "$(stagingNamespace)"
+                    if ! kubectl rollout status "deployment/$(k8sDeployment)" -n "$(stagingNamespace)" --timeout=180s; then
+                      kubectl rollout undo "deployment/$(k8sDeployment)" -n "$(stagingNamespace)" || true
+                      exit 1
+                    fi
+                  displayName: 'Deploy and wait for rollout'
+                - bash: curl -fsS https://staging.example.com/health
+                  displayName: 'Smoke test staging'
+
+  - stage: Production
+    displayName: 'Deploy production (needs approval)'
+    dependsOn: Staging
+    condition: succeeded()
+    jobs:
+      - deployment: deploy_production
+        environment: production       # pauses until an approver approves
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: KubectlInstaller@0
+                  inputs:
+                    kubectlVersion: $(kubectlVersion)
+                - bash: |
+                    mkdir -p "$HOME/.kube"
+                    printf '%s' "$KUBE_CONFIG" | base64 -d > "$HOME/.kube/config"
+                    chmod 600 "$HOME/.kube/config"
+                  displayName: 'Write kubeconfig'
+                  env:
+                    KUBE_CONFIG: $(KUBE_CONFIG_STAGING)   # CHANGE ME: production kubeconfig
+                - bash: |
+                    kubectl set image "deployment/$(k8sDeployment)" \
+                      "$(k8sContainer)=$(containerRegistry)/$(imageRepository):$(imageTag)" \
+                      -n "$(productionNamespace)"
+                    if ! kubectl rollout status "deployment/$(k8sDeployment)" -n "$(productionNamespace)" --timeout=180s; then
+                      kubectl rollout undo "deployment/$(k8sDeployment)" -n "$(productionNamespace)" || true
+                      exit 1
+                    fi
+                  displayName: 'Deploy and wait for rollout'
+
+  - stage: Notify
+    displayName: 'Notify Slack'
+    dependsOn: [Build, Staging, Production]
+    condition: always()
+    jobs:
+      - job: notify
+        variables:
+          result: $[ dependencies.Production.result ]
+        steps:
+          - bash: |
+              if [ "$RESULT" = "Succeeded" ]; then COLOR="#36a64f"; else COLOR="#cf222e"; fi
+              RUN_URL="$(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
+              TEXT="Release *$RESULT* for \`$(Build.SourceVersion)\` - <$RUN_URL|open run>"
+              PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"%s"}]}' "$COLOR" "$TEXT")
+              curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+            displayName: 'Send Slack result'
+            env:
+              RESULT: $(result)
+              SLACK_WEBHOOK_URL: $(SLACK_WEBHOOK_URL)

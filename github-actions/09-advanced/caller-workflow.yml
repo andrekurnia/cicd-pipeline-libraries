@@ -1,0 +1,41 @@
+# =============================================================================
+# WORKFLOW : caller-workflow.yml
+# PURPOSE  : Example consumer of reusable-workflow.yml.
+# TRIGGER  : push main, pull_request, manual.
+# SETUP    : copy to .github/workflows/caller-workflow.yml
+# KEY IDEAS:
+#   - A job that calls a reusable workflow has ONLY `uses:`, `with:`,
+#     `secrets:`, `needs:`, `if:` - no `runs-on:` or `steps:`.
+#   - Same-repo call:  uses: ./.github/workflows/reusable-workflow.yml
+#   - Cross-repo call: uses: my-org/ci-workflows/.github/workflows/node.yml@v1
+#   - Pass secrets explicitly per key, or `secrets: inherit` to forward all.
+#   - Access reusable outputs with ${{ needs.<job>.outputs.<name> }}.
+# =============================================================================
+name: Caller - App CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # Call the reusable workflow as a job. Inputs map to its workflow_call.inputs.
+    uses: ./.github/workflows/reusable-workflow.yml
+    with:
+      node-version: '20'
+      working-directory: services/web
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  report:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Show artifact produced by the reusable workflow
+        run: echo "Reusable workflow built artifact: ${{ needs.ci.outputs.artifact-name }}"

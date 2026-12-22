@@ -1,0 +1,70 @@
+# =============================================================================
+# FILE    : 01-basics/pipeline-variables.yml
+# PURPOSE : How variables work in GitLab CI and how to let a human supply
+#           values when starting a manual pipeline.
+# USE FOR : Learning predefined variables + custom variables + manual runs.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# KEY IDEAS:
+#   - GitLab has NO typed `inputs:` in YAML (unlike GitHub workflow_dispatch).
+#     Manual input = define CI/CD variables in Settings -> CI/CD -> Variables
+#     (set them to "Expand", or leave them empty and pass at run time) OR
+#     use `spec: inputs` (GitLab 15.3+, see bottom - commented example).
+#   - Predefined variables like $CI_COMMIT_SHA, $CI_DEFAULT_BRANCH are set
+#     automatically - never redefine them.
+#   - Variables are visible in jobs as environment variables; reference them
+#     as $NAME in script (shell), ${{ var }} with `variables:` only if needed.
+# =============================================================================
+stages:
+  - info
+  - deploy
+
+show-context:
+  stage: info
+  image: alpine:3.20
+  script:
+    - echo "Project      : $CI_PROJECT_PATH"
+    - echo "Branch/Tag   : ${CI_COMMIT_REF_NAME}"
+    - echo "Commit       : $CI_COMMIT_SHA"
+    - echo "Short SHA    : $CI_COMMIT_SHORT_SHA"
+    - echo "Pipeline src : $CI_PIPELINE_SOURCE"
+    - echo "Default br   : $CI_DEFAULT_BRANCH"
+    - echo "Actor        : $GITLAB_USER_LOGIN"
+    - echo "Triggered by : $CI_PIPELINE_SOURCE / $CI_PIPELINE_ID"
+
+deploy:
+  stage: deploy
+  image: alpine:3.20
+  # Values below are job-local. Leave TARGET_ENV empty in CI/CD settings
+  # to type it each time you click "Run pipeline".
+  variables:
+    TARGET_ENV: ""                # expected: staging | production
+    DRY_RUN: "true"               # expected: true | false
+  script:
+    - |
+      if [ -z "$TARGET_ENV" ]; then
+        echo "TARGET_ENV is empty - set it in Run pipeline > Variables (or CI/CD settings)."
+        exit 1
+      fi
+    - echo "Deploying $CI_COMMIT_SHORT_SHA to $TARGET_ENV"
+    - if [ "$DRY_RUN" = "true" ]; then echo "[dry-run] skipping real deploy"; else echo "running real deploy"; fi
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+
+# --- Optional: typed pipeline inputs (GitLab 15.3+, requires `spec: inputs`) ---
+# spec:
+#   inputs:
+#     target_env:
+#       type: string
+#       options: [staging, production]
+#       default: staging
+#     dry_run:
+#       type: boolean
+#       default: true
+# ---
+# Then inside a job:
+#   script:
+#     - echo "deploy to $[[ inputs.target_env ]]"
+# Inputs are evaluated when the pipeline is created (from UI "Run pipeline"
+# or from `include: inputs:`), not at job runtime.

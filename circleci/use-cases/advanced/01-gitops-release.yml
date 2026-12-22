@@ -1,0 +1,105 @@
+# =============================================================================
+# USE CASE : advanced/01-gitops-release.yml
+# TIER     : ADVANCED - GitOps release. CI never touches the cluster.
+# WHAT     : Test -> build & push image -> commit the new image tag into a
+#            separate GitOps repo (Kustomize overlay). Argo CD watches that
+#            repo and syncs the cluster on its own.
+# REUSE    : copy to `.circleci/config.yml`; replace IMAGE_NAME, GITOPS_REPO,
+#            token/context and overlay folders.
+# PREREQUISITES:
+#   - Context `gitops` with: GITOPS_TOKEN (write access to the GitOps repo),
+#     GITOPS_USER, GITOPS_REPO (https URL without credentials),
+#     IMAGE_NAME, REGISTRY_USER, REGISTRY_PASSWORD, REGISTRY_HOST.
+#   - GitOps repo layout: overlays/staging/kustomization.yml and
+#     overlays/production/kustomization.yml with an `images:` entry named
+#     like IMAGE_NAME.
+#   - Argo CD Application on the GitOps repo with auto-sync.
+# KEY IDEAS:
+#   - CI's only "deployment" action is a git commit to the GitOps repo.
+#   - kustomize is fetched from a pinned GitHub release tarball.
+#   - `hold` approval gates the production overlay commit.
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  build-push:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+      - run:
+          name: Build and push image
+          command: |
+            SHORT_SHA=$(echo "$CIRCLE_SHA1" | cut -c1-7)
+            echo "$SHORT_SHA" > .short-sha
+            docker build -t "$IMAGE_NAME:$SHORT_SHA" .
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker push "$IMAGE_NAME:$SHORT_SHA"
+      - persist_to_workspace:
+          root: .
+          paths: [.short-sha]
+
+  bump-overlay:
+    parameters:
+      overlay:
+        type: string
+    docker:
+      - image: cimg/base:current
+    steps:
+      - attach_workspace: { at: . }
+      - run:
+          name: Install kustomize
+          command: |
+            curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz" | tar xz
+            sudo mv kustomize /usr/local/bin/kustomize
+            kustomize version
+      - run:
+          name: Update << parameters.overlay >> overlay and push
+          command: |
+            SHORT_SHA=$(cat .short-sha)
+            CLONE_URL="https://${GITOPS_USER}:${GITOPS_TOKEN}@${GITOPS_REPO#https://}"
+            git clone --depth 1 --branch main "$CLONE_URL" gitops
+            cd "gitops/overlays/<< parameters.overlay >>"
+            kustomize edit set image "$IMAGE_NAME:$SHORT_SHA"
+            cd ../..
+            git config user.name "circleci-bot"
+            git config user.email "circleci-bot@example.com"
+            git add "overlays/<< parameters.overlay >>/kustomization.yml"
+            if git diff --cached --quiet; then
+              echo "No change in overlay - skipping commit."
+              exit 0
+            fi
+            git commit -m "chore(<< parameters.overlay >>): $IMAGE_NAME -> $SHORT_SHA"
+            git push origin HEAD:main
+
+workflows:
+  gitops-release:
+    jobs:
+      - test
+      - build-push:
+          requires: [test]
+          context: gitops
+          filters:
+            branches:
+              only: [main]
+      - bump-overlay:
+          name: bump-staging
+          requires: [build-push]
+          context: gitops
+          overlay: staging
+      - hold:
+          type: approval
+          requires: [bump-staging]
+      - bump-overlay:
+          name: bump-production
+          requires: [hold]
+          context: gitops
+          overlay: production

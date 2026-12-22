@@ -1,0 +1,98 @@
+# =============================================================================
+# FILE    : 09-advanced/extends-and-include.yml
+# PURPOSE : Stop repeating yourself: hidden job templates + `extends:`, and
+#           pulling shared YAML in with `include:` (local / project / remote /
+#           template).
+# USE FOR : Any repo with several similar jobs, or an org with shared
+#           pipeline templates kept in a central repo.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# KEY IDEAS:
+#   - Hidden jobs (name starts with `.`) are never run - they are templates.
+#   - `extends:` does a deep merge (hashes merge, arrays replace) of the
+#     template into the job. Multiple parents: `extends: [.a, .b]` (later
+#     parents win).
+#   - `include:` inserts YAML from: local files, another project
+#     (`project:` + `ref:` + `file:`), a public URL (`remote:`), or one of
+#     GitLab's built-in `template:` files.
+#   - The `include:` variants below that need an external project are
+#     commented out so this file works as-is.
+# =============================================================================
+# include:
+#   - local: ci/common.yml
+#   - project: "my-group/ci-templates"
+#     ref: main
+#     file:
+#       - "/templates/node.yml"
+#   - remote: "https://example.com/ci/go.yml"
+#   - template: Security/SAST.gitlab-ci.yml      # built-in GitLab templates
+
+stages:
+  - test
+  - build
+
+# --- Templates ------------------------------------------------------------
+.node_base:
+  image: node:20-alpine
+  before_script:
+    - node --version
+    - npm ci
+  cache:
+    key:
+      files: [package-lock.json]
+    paths:
+      - .npm/
+  variables:
+    NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.npm"
+
+.node_test:
+  extends: .node_base
+  stage: test
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - reports/
+    reports:
+      junit: reports/junit.xml
+
+.node_build:
+  extends: .node_base
+  stage: build
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - dist/
+
+# --- Jobs: just the differences --------------------------------------------
+lint:
+  extends: .node_base
+  stage: test
+  script:
+    - npm run lint
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+unit-test:
+  extends: .node_test
+  script:
+    - npm test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+integration-test:
+  extends: .node_test
+  script:
+    - npm run test:integration
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build:
+  extends: .node_build
+  needs: [unit-test]
+  script:
+    - npm run build
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG

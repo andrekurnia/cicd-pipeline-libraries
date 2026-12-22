@@ -1,0 +1,112 @@
+# =============================================================================
+# FILE    : 01-basics/parameters-and-triggers.yml
+# PURPOSE : Typed run-time parameters, branch/path/tag triggers, schedules
+#           (UTC), and conditions between stages/jobs.
+# USE FOR : Learning how pipelines start and how a human picks options.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# KEY IDEAS:
+#   - `parameters:` are chosen BEFORE the run (UI form). Types: string,
+#     boolean, object (list), number; `values:` makes a dropdown.
+#     Reference compile-time with ${{ parameters.x }}.
+#   - `variables:` are available at runtime with $(x) or $[ variables.x ].
+#   - `condition:` controls whether a stage/job/step runs:
+#       succeeded() (default), failed(), always()
+#       eq(variables['Build.SourceBranch'], 'refs/heads/main')
+#   - Schedules ALWAYS use UTC cron and only run on the branch listed.
+# =============================================================================
+name: Parameters and Triggers
+
+parameters:
+  - name: environment
+    displayName: 'Target environment'
+    type: string
+    default: staging
+    values:
+      - staging
+      - production
+  - name: dryRun
+    displayName: 'Dry run (no real changes)'
+    type: boolean
+    default: true
+  - name: runE2E
+    displayName: 'Run end-to-end tests'
+    type: boolean
+    default: false
+
+trigger:
+  branches:
+    include: [main, release/*]
+  paths:
+    exclude:
+      - docs/*
+      - README.md
+
+pr:
+  branches:
+    include: [main]
+
+schedules:
+  # 19:00 UTC Sunday-Thursday = 02:00 WIB (UTC+7) Monday-Friday
+  - cron: '0 19 * * 0-4'
+    displayName: 'Nightly regression (02:00 WIB)'
+    branches:
+      include: [main]
+    always: false               # only if code changed since last run
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  isMain: $[eq(variables['Build.SourceBranch'], 'refs/heads/main')]
+
+stages:
+  - stage: Build
+    displayName: 'Build and unit test'
+    jobs:
+      - job: build
+        displayName: 'Build'
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              echo "Environment requested : ${{ parameters.environment }}"
+              echo "Dry run                 : ${{ parameters.dryRun }}"
+              echo "Source branch           : $(Build.SourceBranch)"
+              echo "Reason                  : $(Build.Reason)"
+              npm ci
+              npm test
+              npm run build
+            displayName: 'Build (${{ parameters.environment }})'
+
+  - stage: E2E
+    displayName: 'End-to-end tests'
+    dependsOn: Build
+    condition: and(succeeded(), eq('${{ parameters.runE2E }}', 'true'))
+    jobs:
+      - job: e2e
+        steps:
+          - bash: echo "Running e2e on ${{ parameters.environment }}"
+          - bash: echo "E2E done"
+
+  - stage: Deploy
+    displayName: 'Deploy to ${{ parameters.environment }}'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - job: deploy
+        steps:
+          - bash: |
+              if [ "${{ parameters.dryRun }}" = "True" ]; then
+                echo "[dry-run] would deploy to ${{ parameters.environment }}"
+              else
+                echo "Deploying $(Build.SourceVersion) to ${{ parameters.environment }}"
+              fi
+            displayName: 'Deploy step'
+
+      - job: notify_failure
+        displayName: 'Failure notice'
+        dependsOn: deploy
+        condition: failed()
+        steps:
+          - bash: echo "Deploy failed - add a Slack/email task here"

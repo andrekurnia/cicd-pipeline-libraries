@@ -1,0 +1,65 @@
+// =============================================================================
+// FILE:    Jenkinsfile.java-maven
+// PURPOSE: CI pipeline for a Java/Maven project built inside a Maven Docker
+//          image. Builds, runs tests, publishes JUnit results, archives the JAR.
+// STAGES:  Build -> Test -> Package
+// PLUGINS: Pipeline Aggregate, Docker Pipeline, JUnit (bundled),
+//          Workspace Cleanup.
+// BEFORE YOU RUN:
+//   - Adjust the Java/Maven image to your JDK (here: Java 17).
+//   - The `-v /root/.m2:/root/.m2` mount caches Maven downloads on the agent.
+//     If the host dir does not exist or you want full isolation, remove it.
+//   - Replace target/*.jar filtering if your artifact name differs.
+// ALTERNATIVE: if Maven is installed on agents, you can replace the docker
+//   agent with:   agent { label 'linux' }   +   tools { maven 'Maven-3.9'; jdk 'JDK-17' }
+//   (the tool names must match the exact names in Manage Jenkins -> Tools).
+// =============================================================================
+
+pipeline {
+    agent {
+        docker {
+            image 'maven:3.9-eclipse-temurin-17'
+            args '-v /root/.m2:/root/.m2'
+        }
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
+        timestamps()
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                // -B = batch mode (no ANSI download progress noise)
+                sh 'mvn -B -DskipTests clean package'
+            }
+        }
+
+        stage('Test') {
+            steps {
+                sh 'mvn -B test'
+            }
+            post {
+                always {
+                    // Surefire writes one XML file per test class.
+                    junit testResults: 'target/surefire-reports/*.xml', allowEmptyResults: true
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                archiveArtifacts artifacts: 'target/*.jar, target/*.war',
+                                 fingerprint: true,
+                                 allowEmptyArchive: true
+            }
+        }
+    }
+
+    post {
+        failure { echo 'Maven pipeline failed - see console output.' }
+        always  { cleanWs() }
+    }
+}

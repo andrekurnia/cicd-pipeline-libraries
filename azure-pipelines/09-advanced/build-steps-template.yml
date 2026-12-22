@@ -1,0 +1,42 @@
+# =============================================================================
+# FILE    : 09-advanced/build-steps-template.yml
+# PURPOSE : A reusable STEPS template (called from pipeline-with-templates.yml).
+#           Templates are how Azure Pipelines does "reusable workflows".
+# USE FOR : The shared build/test steps of several pipelines or repos.
+# HOW TO  : place under `templates/build-steps.yml` next to azure-pipelines.yml.
+# KEY IDEAS:
+#   - A template file is just YAML that starts with `parameters:`.
+#   - Typed parameters with defaults: string, boolean, number, stepList,
+#     jobList, stageList, object.
+#   - Caller passes values with `parameters:` - missing required params are
+#     a validation error before the run starts.
+#   - `${{ each item in parameters.list }}` loops at compile time.
+# =============================================================================
+parameters:
+  - name: nodeVersion
+    type: string
+    default: '20.x'
+  - name: runLint
+    type: boolean
+    default: true
+  - name: workingDirectory
+    type: string
+    default: '$(System.DefaultWorkingDirectory)'
+
+steps:
+  - task: NodeTool@0
+    displayName: 'Install Node ${{ parameters.nodeVersion }}'
+    inputs:
+      versionSpec: ${{ parameters.nodeVersion }}
+
+  - bash: |
+      cd "$WORK_DIR"
+      node --version
+      npm ci
+      if [ "$RUN_LINT" = "True" ]; then npm run lint; fi
+      npm test
+      npm run build
+    displayName: 'Install, lint, test, build'
+    env:
+      WORK_DIR: ${{ parameters.workingDirectory }}
+      RUN_LINT: ${{ parameters.runLint }}

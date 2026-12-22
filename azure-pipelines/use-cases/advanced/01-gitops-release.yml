@@ -1,0 +1,141 @@
+# =============================================================================
+# USE CASE : advanced/01-gitops-release.yml
+# TIER     : ADVANCED - GitOps release. CI never touches the cluster.
+# WHAT     : Test -> build & push image to ACR -> commit the new image tag
+#            into a separate GitOps repo (Kustomize overlays). Argo CD/Flux
+#            watches that repo and syncs the cluster.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; replace registry,
+#            repository, GITOPS_REPO_URL and overlay folders.
+# PREREQUISITES:
+#   - Service connection `acr-service-connection`.
+#   - Secret variable `GITOPS_TOKEN` (PAT / access token with push rights on
+#     the GitOps repo), mapped via `env:`.
+#   - GitOps repo layout: overlays/staging/kustomization.yml and
+#     overlays/production/kustomization.yml with an `images:` entry named
+#     like IMAGE_NAME below.
+#   - Argo CD Application on the GitOps repo with auto-sync.
+# HOW IT WORKS:
+#   - Image is tagged with the commit SHA -> every deploy is traceable.
+#   - Per overlay, a bash step clones the GitOps repo, runs
+#     `kustomize edit set image`, commits and pushes.
+#   - Staging bumps automatically on main; production needs environment
+#     approval (gate on the `production` environment).
+# =============================================================================
+name: GitOps Release (Kustomize + Argo CD)
+
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'
+  containerRegistry: 'myregistry.azurecr.io'
+  imageRepository: 'my-service'
+  imageName: 'my-service'                      # must match images[].name in kustomization.yml
+  imageTag: '$(Build.SourceVersion)'
+  gitopsRepo: 'https://gitlab.example.com/group/gitops-repo.git'   # CHANGE ME (no credentials in the URL)
+  gitopsBranch: 'main'
+  kustomizeVersion: 'v5.4.3'
+
+stages:
+  - stage: Build
+    displayName: 'Test, build, push image'
+    jobs:
+      - job: build_push
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+            displayName: 'Test'
+          - task: Docker@2
+            displayName: 'Build and push image'
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(imageTag)
+
+  - stage: BumpStaging
+    displayName: 'Bump staging overlay'
+    dependsOn: Build
+    jobs:
+      - job: bump_staging
+        steps:
+          - bash: |
+              set -euo pipefail
+              apk add --no-cache git curl 2>/dev/null || (apt-get update -qq && apt-get install -y -qq git curl)
+              curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | sudo tar xz -C /usr/local/bin kustomize
+              CLONE_URL="https://${GITOPS_USER}:${GITOPS_TOKEN}@${GITOPS_REPO#https://}"
+              git clone --depth 1 --branch "$GITOPS_BRANCH" "$CLONE_URL" gitops
+              cd "gitops/overlays/staging"
+              kustomize edit set image "$IMAGE_NAME=$CONTAINER_REGISTRY/$IMAGE_REPOSITORY:$IMAGE_TAG"
+              cd ../..
+              git config user.name "ado-ci-bot"
+              git config user.email "ado-ci-bot@example.com"
+              git add overlays/staging/kustomization.yml
+              if git diff --cached --quiet; then
+                echo "No change in staging overlay - skipping commit."
+                exit 0
+              fi
+              git commit -m "chore(staging): $IMAGE_NAME -> $IMAGE_TAG"
+              git push origin "HEAD:$GITOPS_BRANCH"
+            displayName: 'Update staging overlay'
+            env:
+              GITOPS_REPO: $(gitopsRepo)
+              GITOPS_BRANCH: $(gitopsBranch)
+              GITOPS_TOKEN: $(GITOPS_TOKEN)
+              GITOPS_USER: $(GITOPS_USER)
+              KUSTOMIZE_VERSION: $(kustomizeVersion)
+              IMAGE_NAME: $(imageName)
+              CONTAINER_REGISTRY: $(containerRegistry)
+              IMAGE_REPOSITORY: $(imageRepository)
+              IMAGE_TAG: $(imageTag)
+
+  - stage: BumpProduction
+    displayName: 'Bump production overlay'
+    dependsOn: BumpStaging
+    condition: succeeded()
+    jobs:
+      - deployment: bump_production
+        environment: production               # add approvals here for a gate
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - bash: |
+                    set -euo pipefail
+                    apt-get update -qq && apt-get install -y -qq git curl
+                    curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | sudo tar xz -C /usr/local/bin kustomize
+                    CLONE_URL="https://${GITOPS_USER}:${GITOPS_TOKEN}@${GITOPS_REPO#https://}"
+                    git clone --depth 1 --branch "$GITOPS_BRANCH" "$CLONE_URL" gitops
+                    cd "gitops/overlays/production"
+                    kustomize edit set image "$IMAGE_NAME=$CONTAINER_REGISTRY/$IMAGE_REPOSITORY:$IMAGE_TAG"
+                    cd ../..
+                    git config user.name "ado-ci-bot"
+                    git config user.email "ado-ci-bot@example.com"
+                    git add overlays/production/kustomization.yml
+                    if git diff --cached --quiet; then
+                      echo "No change in production overlay - skipping commit."
+                      exit 0
+                    fi
+                    git commit -m "chore(production): $IMAGE_NAME -> $IMAGE_TAG"
+                    git push origin "HEAD:$GITOPS_BRANCH"
+                  displayName: 'Update production overlay'
+                  env:
+                    GITOPS_REPO: $(gitopsRepo)
+                    GITOPS_BRANCH: $(gitopsBranch)
+                    GITOPS_TOKEN: $(GITOPS_TOKEN)
+                    GITOPS_USER: $(GITOPS_USER)
+                    KUSTOMIZE_VERSION: $(kustomizeVersion)
+                    IMAGE_NAME: $(imageName)
+                    CONTAINER_REGISTRY: $(containerRegistry)
+                    IMAGE_REPOSITORY: $(imageRepository)
+                    IMAGE_TAG: $(imageTag)

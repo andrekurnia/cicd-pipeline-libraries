@@ -1,0 +1,98 @@
+# =============================================================================
+# USE CASE : advanced/01-gitops-argocd-release.yml
+# TIER     : ADVANCED - GitOps release. CI never touches the cluster.
+# WHAT     : Test -> build & push image -> commit the new image tag into a
+#            separate GitOps repo (Kustomize overlay). Argo CD watches that
+#            repo and syncs the cluster on its own.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; replace IMAGE_NAME,
+#            GITOPS_PROJECT_PATH and the overlay folders.
+# PREREQUISITES:
+#   - CI/CD variable GITOPS_TOKEN (Masked + Protected): a Project/Group Access
+#     Token with "write_repository" on the GitOps project (or a PAT with
+#     `api`/`write_repository`).
+#   - GitOps repo layout: overlays/staging/kustomization.yml and
+#     overlays/production/kustomization.yml, each with an `images:` entry
+#     whose `name:` equals IMAGE_NAME.
+#   - Argo CD Application pointing at the GitOps repo with auto-sync on.
+# WHY GITOPS:
+#   - The cluster is only ever changed by Argo CD applying git commits, so
+#     the git history IS the deployment history; rollback = git revert.
+#   - CI needs no cluster credentials at all - only push access to one repo.
+# =============================================================================
+stages:
+  - test
+  - image
+  - gitops
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  IMAGE: "$CI_REGISTRY_IMAGE"
+  IMAGE_NAME: "my-service"
+  GITOPS_PROJECT_PATH: "<group>/gitops-repo"      # CHANGE ME
+  GITOPS_BRANCH: "main"
+  KUSTOMIZE_VERSION: "v5.4.3"
+
+test:
+  stage: test
+  image: node:20-alpine
+  script:
+    - npm ci
+    - npm test
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+build-image:
+  stage: image
+  needs: [test]
+  image: docker:27
+  services:
+    - docker:27-dind
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker build -t "$IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - docker push "$IMAGE:$CI_COMMIT_SHORT_SHA"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.gitops_update:
+  stage: gitops
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache git curl
+    - curl -sL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" | tar xz -C /usr/local/bin kustomize
+    - git config --global user.name "gitlab-ci-bot"
+    - git config --global user.email "gitlab-ci-bot@example.com"
+  script:
+    - |
+      git clone --depth 1 --branch "$GITOPS_BRANCH" \
+        "https://oauth2:${GITOPS_TOKEN}@${CI_SERVER_HOST}/${GITOPS_PROJECT_PATH}.git" gitops
+      cd "gitops/overlays/$OVERLAY"
+      kustomize edit set image "$IMAGE_NAME=$IMAGE:$CI_COMMIT_SHORT_SHA"
+      cd ../..
+      git add "overlays/$OVERLAY/kustomization.yml"
+      if git diff --cached --quiet; then
+        echo "No change in $OVERLAY overlay - skipping commit."
+        exit 0
+      fi
+      git commit -m "chore($OVERLAY): $IMAGE_NAME -> $CI_COMMIT_SHORT_SHA"
+      git push origin "HEAD:$GITOPS_BRANCH"
+
+bump-staging:
+  extends: .gitops_update
+  needs: [build-image]
+  variables:
+    OVERLAY: staging
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+bump-production:
+  extends: .gitops_update
+  needs: [bump-staging]
+  variables:
+    OVERLAY: production
+  environment:
+    name: production
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: false

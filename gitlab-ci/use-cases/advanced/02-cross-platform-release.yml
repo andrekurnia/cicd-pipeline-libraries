@@ -1,0 +1,76 @@
+# =============================================================================
+# USE CASE : advanced/02-cross-platform-release.yml
+# TIER     : ADVANCED - tag-driven, multi-platform release with checksums.
+# WHAT     : Push a tag like v1.4.0 -> cross-compile the Go binary for
+#            linux/windows/darwin (amd64 + arm64) in a parallel matrix ->
+#            gather all artifacts in the release job -> sha256sums ->
+#            create a GitLab Release with download links.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; adjust GOOS/GOARCH
+#            values and the build command.
+# NOTE     : Cross-compiling (CGO_ENABLED=0) means one linux runner can build
+#            every target - you do NOT need macOS/Windows runners for Go.
+#            For projects that need native OS runners (e.g. Electron), use
+#            runner tags per OS instead.
+# =============================================================================
+stages:
+  - build
+  - release
+
+build:
+  stage: build
+  image: golang:1.23-alpine
+  parallel:
+    matrix:
+      - GOOS: [linux, windows, darwin]
+        GOARCH: [amd64, arm64]
+  variables:
+    CGO_ENABLED: "0"
+  before_script:
+    - go version
+  script:
+    - mkdir -p dist
+    - EXT=""; if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
+    - go build -trimpath -ldflags="-s -w" -o "dist/app-${GOOS}-${GOARCH}${EXT}" ./cmd/app
+  artifacts:
+    expire_in: 1 year
+    paths:
+      - dist/
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+release:
+  stage: release
+  needs: [build]
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  script:
+    - echo "Preparing release $CI_COMMIT_TAG"
+    - (cd dist && sha256sum app-* > checksums.txt && cat checksums.txt)
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Release $CI_COMMIT_TAG"
+    description: "Automated multi-platform release for $CI_COMMIT_TAG ($CI_COMMIT_SHORT_SHA)."
+    assets:
+      links:
+        - name: "app-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-linux-amd64"
+          link_type: package
+        - name: "app-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-linux-arm64"
+          link_type: package
+        - name: "app-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-windows-amd64.exe"
+          link_type: package
+        - name: "app-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-windows-arm64.exe"
+          link_type: package
+        - name: "app-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-darwin-amd64"
+          link_type: package
+        - name: "app-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/app-darwin-arm64"
+          link_type: package
+        - name: "checksums.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/dist/checksums.txt"
+          link_type: other
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/

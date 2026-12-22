@@ -1,0 +1,65 @@
+# =============================================================================
+# WORKFLOW : trivy-sarif-scan.yml
+# PURPOSE  : Scan the repo for vulnerable dependencies, committed secrets and
+#            misconfigurations with Trivy, upload the SARIF report to GitHub
+#            code scanning, and fail the job on HIGH/CRITICAL findings.
+# TRIGGER  : push main, pull_request, manual.
+# SETUP    : copy to .github/workflows/trivy-sarif-scan.yml
+# NOTES:
+#   - Trivy runs as a pinned Docker image (aquasec/trivy); ubuntu-latest
+#     runners have Docker - nothing to install.
+#   - `set +e` lets the exit code be captured into a step output instead of
+#     failing the step before the SARIF upload.
+#   - Uploading SARIF needs `security-events: write`. Code scanning results
+#     require GitHub Advanced Security for PRIVATE repos (free for public).
+# =============================================================================
+name: Trivy Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      security-events: write      # upload SARIF to code scanning
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem scan
+        id: trivy
+        run: |
+          set +e
+          docker run --rm \
+            -v "$PWD:/src" \
+            aquasec/trivy:0.55.0 fs \
+              --scanners vuln,secret \
+              --severity HIGH,CRITICAL \
+              --format sarif \
+              --output /src/trivy.sarif \
+              --exit-code 1 \
+              /src
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-fs
+
+      - name: Fail when findings exist
+        if: steps.trivy.outputs.exit_code != '0'
+        run: |
+          echo "::error::Trivy found HIGH/CRITICAL issues - see Security > Code scanning alerts"
+          exit 1

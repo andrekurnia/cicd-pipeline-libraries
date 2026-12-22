@@ -1,0 +1,83 @@
+// =============================================================================
+// FILE:    Jenkinsfile.aws-s3-sync
+// PURPOSE: Builds a static site/bundle and syncs it to an S3 bucket, then
+//          optionally invalidates a CloudFront distribution.
+// STAGES:  Build -> Sync to S3 -> Invalidate CloudFront
+// PLUGINS: Pipeline Aggregate, AWS Credentials plugin (provides the
+//          AmazonWebServicesCredentialsBinding), Workspace Cleanup.
+// PREREQUISITES:
+//   - AWS CLI v2 installed on the agent(s).
+//   - Jenkins credential of type "AWS Credentials" (access key + secret key)
+//     with permission for s3:PutObject/DeleteObject/ListBucket and
+//     cloudfront:CreateInvalidation.
+// BEFORE YOU RUN: set AWS_DEPLOY_CREDENTIALS_ID, AWS_REGION, S3_BUCKET,
+//   and CLOUDFRONT_DISTRIBUTION_ID (or uncheck INVALIDATE_CACHE).
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    parameters {
+        booleanParam(name: 'INVALIDATE_CACHE', defaultValue: true,
+                     description: 'Create a CloudFront invalidation after sync')
+        string(name: 'S3_PREFIX', defaultValue: 'web/',
+               description: 'Key prefix inside the bucket (keep the trailing slash)')
+    }
+
+    environment {
+        AWS_DEPLOY_CREDENTIALS_ID = '<AWS_CREDENTIALS_ID>'   // CHANGE ME
+        AWS_REGION                = 'ap-southeast-1'
+        S3_BUCKET                 = 'my-static-site-bucket'  // CHANGE ME
+        CLOUDFRONT_DISTRIBUTION_ID = 'EXXXXXXXXXXXXX'        // CHANGE ME
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'     // must produce ./dist/
+            }
+        }
+
+        stage('Sync to S3') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: env.AWS_DEPLOY_CREDENTIALS_ID,
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    // --delete removes S3 objects that no longer exist locally;
+                    // --exclude keeps source maps out of the upload.
+                    sh 'aws s3 sync dist/ "s3://${S3_BUCKET}/${S3_PREFIX}" --delete --exclude "*.map"'
+                }
+            }
+        }
+
+        stage('Invalidate CloudFront') {
+            when {
+                expression { return params.INVALIDATE_CACHE }
+            }
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: env.AWS_DEPLOY_CREDENTIALS_ID,
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    sh 'aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" --paths "/*"'
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'S3 sync failed - check AWS credentials and bucket policy.' }
+        success { echo "Synced to s3://${env.S3_BUCKET}/${params.S3_PREFIX}" }
+    }
+}

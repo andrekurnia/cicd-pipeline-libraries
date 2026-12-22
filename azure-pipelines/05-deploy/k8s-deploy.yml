@@ -1,0 +1,95 @@
+# =============================================================================
+# FILE    : 05-deploy/k8s-deploy.yml
+# PURPOSE : Build the image, push it to ACR, then deploy to Kubernetes with
+#           kubectl and roll back automatically when the rollout fails.
+# USE FOR : Any service deployed as a Kubernetes Deployment.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# PREREQUISITES:
+#   - Service connection `acr-service-connection` (Docker Registry -> ACR).
+#   - Secret pipeline variable `KUBE_CONFIG_STAGING` = base64 kubeconfig
+#     (Pipelines -> Library -> Variable group, or per-pipeline variable;
+#     mark "Keep this value secret"). Secrets are mapped via `env:`.
+# KEY IDEAS:
+#   - Stages: Build -> Deploy. Artifacts / tags flow via variables.
+#   - KubectlInstaller@0 installs kubectl so ubuntu-latest has a pinned version.
+#   - `rollout status` waits for health; on failure `rollout undo` + exit 1.
+#   - A deployment job (`- deployment:`) with `environment:` gives you a
+#     Deployments history page and approvals (see environment-promotion.yml).
+# =============================================================================
+name: Kubernetes Deploy
+
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'   # CHANGE ME
+  containerRegistry: 'myregistry.azurecr.io'                   # CHANGE ME
+  imageRepository: 'my-service'
+  imageTag: '$(Build.SourceVersion)'
+  k8sDeployment: 'my-service'
+  k8sContainer: 'my-service'
+  k8sNamespace: 'my-app-staging'
+  kubectlVersion: '1.30.4'
+
+stages:
+  - stage: Build
+    displayName: 'Build and push image'
+    jobs:
+      - job: build_push
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+            displayName: 'Test'
+
+          - task: Docker@2
+            displayName: 'Build and push image'
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(imageTag)
+
+  - stage: Deploy
+    displayName: 'Deploy to Kubernetes (staging)'
+    dependsOn: Build
+    jobs:
+      - deployment: deploy_staging
+        displayName: 'Deploy staging'
+        environment: staging
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: KubectlInstaller@0
+                  displayName: 'Install kubectl $(kubectlVersion)'
+                  inputs:
+                    kubectlVersion: $(kubectlVersion)
+
+                - bash: |
+                    mkdir -p "$HOME/.kube"
+                    printf '%s' "$KUBE_CONFIG" | base64 -d > "$HOME/.kube/config"
+                    chmod 600 "$HOME/.kube/config"
+                  displayName: 'Write kubeconfig'
+                  env:
+                    KUBE_CONFIG: $(KUBE_CONFIG_STAGING)
+
+                - bash: |
+                    kubectl set image "deployment/$(k8sDeployment)" \
+                      "$(k8sContainer)=$(containerRegistry)/$(imageRepository):$(imageTag)" \
+                      -n "$(k8sNamespace)"
+                    if ! kubectl rollout status "deployment/$(k8sDeployment)" -n "$(k8sNamespace)" --timeout=180s; then
+                      echo "Rollout failed - rolling back"
+                      kubectl rollout undo "deployment/$(k8sDeployment)" -n "$(k8sNamespace)" || true
+                      exit 1
+                    fi
+                  displayName: 'Deploy and wait for rollout'

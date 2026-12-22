@@ -1,0 +1,84 @@
+# =============================================================================
+# FILE    : 02-languages/nodejs.yml
+# PURPOSE : Node.js CI pipeline: install -> lint -> test (JUnit + coverage)
+#           -> build -> publish artifact.
+# USE FOR : Any npm project.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`.
+# FEATURES: npm cache via Cache@2 (keyed on package-lock.json), JUnit +
+#           coverage publishing, artifact hand-off to later stages.
+# =============================================================================
+name: Node.js CI
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  nodeVersion: '20.x'
+  npmCacheFolder: $(Pipeline.Workspace)/.npm
+
+stages:
+  - stage: Test
+    jobs:
+      - job: lint_test
+        displayName: 'Lint and test'
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+
+          - task: Cache@2
+            displayName: 'Cache npm downloads'
+            inputs:
+              key: 'npm | "$(Agent.OS)" | package-lock.json'
+              restoreKeys: 'npm | "$(Agent.OS)"'
+              path: $(npmCacheFolder)
+
+          - bash: npm ci --cache "$(npmCacheFolder)" --prefer-offline
+            displayName: 'npm ci'
+
+          - bash: npm run lint
+            displayName: 'Lint'
+
+          - bash: |
+              npm test -- --reporters=default --reporters=jest-junit
+            displayName: 'Test'
+            env:
+              JEST_JUNIT_OUTPUT_DIR: junit
+              JEST_JUNIT_OUTPUT_NAME: junit.xml
+
+          - task: PublishTestResults@2
+            displayName: 'Publish JUnit results'
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: 'junit/junit.xml'
+              testRunTitle: 'Unit tests'
+
+          - task: PublishCodeCoverageResults@2
+            displayName: 'Publish coverage'
+            condition: always()
+            inputs:
+              summaryFileLocation: '$(System.DefaultWorkingDirectory)/coverage/cobertura-coverage.xml'
+
+  - stage: Build
+    dependsOn: Test
+    jobs:
+      - job: build
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - bash: |
+              npm ci
+              npm run build
+            displayName: 'Build'
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: dist
+            displayName: 'Publish dist'

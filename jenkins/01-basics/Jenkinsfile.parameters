@@ -1,0 +1,80 @@
+// =============================================================================
+// FILE:    Jenkinsfile.parameters
+// PURPOSE: Demonstrates every common parameter type and how to use them.
+// USE FOR: Jobs where a human chooses options per run (env, version, toggles).
+// TRIGGER: Manual.
+// PLUGINS: Pipeline Aggregate only.
+// IMPORTANT: The `parameters` block is only read on the NEXT run after you
+//            save the job. The very first run uses the default values.
+//            For real secrets use Jenkins Credentials, not `password` params
+//            (password params are not masked in every UI view).
+// =============================================================================
+
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'ENVIRONMENT',
+               choices: ['dev', 'staging', 'prod'],
+               description: 'Target environment for the deployment')
+
+        string(name: 'VERSION',
+               defaultValue: '1.0.0',
+               description: 'Version / release number to build',
+               trim: true)
+
+        booleanParam(name: 'RUN_TESTS',
+                     defaultValue: true,
+                     description: 'Uncheck to skip the test stage')
+
+        text(name: 'RELEASE_NOTES',
+             defaultValue: '',
+             description: 'Free-text notes attached to this build')
+
+        password(name: 'TEMPORARY_PIN',
+                 defaultValue: '',
+                 description: 'One-off pin (prefer Credentials for anything permanent)')
+    }
+
+    environment {
+        // Derived value available to every stage as env.IMAGE_TAG
+        IMAGE_TAG = "${params.VERSION}-${env.BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('Show Parameters') {
+            steps {
+                echo "Environment : ${params.ENVIRONMENT}"
+                echo "Version     : ${params.VERSION}"
+                echo "Image tag   : ${env.IMAGE_TAG}"
+                echo "Run tests?  : ${params.RUN_TESTS}"
+                echo "Notes       : ${params.RELEASE_NOTES}"
+            }
+        }
+
+        stage('Test') {
+            // `expression` returns true -> stage runs. params.RUN_TESTS is a Boolean.
+            when { expression { return params.RUN_TESTS } }
+            steps {
+                sh 'echo "Running tests for ${ENVIRONMENT}"'   // single quotes: shell expands $ENVIRONMENT
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                sh 'echo "Deploying image tag ${IMAGE_TAG} to ${ENVIRONMENT}"'
+                // `password` params become env vars like any other param:
+                // use $TEMPORARY_PIN in a shell or ${params.TEMPORARY_PIN} in Groovy.
+            }
+        }
+    }
+
+    post {
+        always {
+            // Persist the chosen options in the build description for auditing.
+            script {
+                currentBuild.description = "${params.ENVIRONMENT} | v${params.VERSION} | tests=${params.RUN_TESTS}"
+            }
+        }
+    }
+}

@@ -1,0 +1,59 @@
+# =============================================================================
+# FILE    : 08-notifications/slack-notify.yml
+# PURPOSE : Post the pipeline result to Slack - one message on success, one
+#           on failure (with a link back to the pipeline).
+# USE FOR : Any repo where the team needs a chat notification per run.
+# HOW TO  : copy to the repo root as `.gitlab-ci.yml`.
+# PREREQUISITES:
+#   - Secret SLACK_WEBHOOK_URL (Settings -> CI/CD -> Variables, Masked).
+#   - Create the webhook in Slack: Apps -> Incoming Webhooks.
+# KEY IDEAS:
+#   - GitLab has no `post:` block like Jenkins. Instead, jobs with
+#     `when: on_success` / `when: on_failure` in the special `.post` stage
+#     run after everything else.
+#   - `when: on_failure` job runs only when the pipeline fails.
+#   - The `.post` stage always exists (no need to list it in `stages:`).
+#   - GitLab itself also emails on pipeline failure based on each user's
+#     notification settings (User Settings -> Notifications) - no YAML.
+# =============================================================================
+stages:
+  - test
+
+test:
+  stage: test
+  image: node:20-alpine
+  script:
+    - npm ci
+    - npm test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.notify:
+  image: alpine:3.20
+  stage: .post
+  before_script:
+    - apk add --no-cache curl
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+notify-success:
+  extends: .notify
+  when: on_success
+  script:
+    - COLOR="#36a64f"
+    - TEXT="Pipeline *$CI_PIPELINE_ID* for \`$CI_PROJECT_NAME\` ($CI_COMMIT_REF_NAME) *PASSED* - <$CI_PIPELINE_URL|open pipeline>"
+    - |
+      PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"%s"}]}' "$COLOR" "$TEXT")
+      curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+
+notify-failure:
+  extends: .notify
+  when: on_failure
+  script:
+    - COLOR="#cf222e"
+    - TEXT="Pipeline *$CI_PIPELINE_ID* for \`$CI_PROJECT_NAME\` ($CI_COMMIT_REF_NAME) *FAILED* - <$CI_PIPELINE_URL|open pipeline>"
+    - |
+      PAYLOAD=$(printf '{"attachments":[{"color":"%s","text":"%s"}]}' "$COLOR" "$TEXT")
+      curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"

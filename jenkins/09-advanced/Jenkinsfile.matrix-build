@@ -1,0 +1,77 @@
+// =============================================================================
+// FILE:    Jenkinsfile.matrix-build
+// PURPOSE: Runs the same stages once per combination of axes (platform x
+//          browser), skipping excluded combinations. Jenkins expands the
+//          matrix into parallel cells automatically.
+// STAGES:  Test Matrix -> Test (one cell per combination)
+// PLUGINS: Pipeline Aggregate. (Matrix is built into Declarative Pipeline.)
+// HOW IT EXPANDS (PLATFORM x BROWSER):
+//   linux/chrome, linux/firefox, windows/chrome            (3 cells)
+//   windows/firefox is EXCLUDED by the `excludes` block.
+// AXIS VARIABLES: inside a cell, ${PLATFORM} and ${BROWSER} are available
+//          as Groovy variables, and $PLATFORM / $BROWSER as env vars.
+// AGENT PER CELL: `agent { label "${PLATFORM}-agent" }` inside the matrix
+//          sends each cell to an agent matching that label. Top-level
+//          `agent none` is required so nothing is allocated before the matrix.
+// =============================================================================
+
+pipeline {
+    agent none
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+    }
+
+    stages {
+        stage('Test Matrix') {
+            matrix {
+                agent {
+                    label "${PLATFORM}-agent"      // needs linux-agent & windows-agent labels
+                }
+
+                failFast true                      // one failed cell cancels the rest
+
+                axes {
+                    axis {
+                        name 'PLATFORM'
+                        values 'linux', 'windows'
+                    }
+                    axis {
+                        name 'BROWSER'
+                        values 'chrome', 'firefox'
+                    }
+                }
+
+                excludes {
+                    // Firefox UI tests are not supported on Windows - skip it.
+                    exclude {
+                        axis {
+                            name 'PLATFORM'
+                            values 'windows'
+                        }
+                        axis {
+                            name 'BROWSER'
+                            values 'firefox'
+                        }
+                    }
+                }
+
+                stages {
+                    stage('Test') {
+                        steps {
+                            // `echo` works on every OS. Replace it with your real
+                            // test command - on Windows agents use `bat`, not `sh`.
+                            echo "Running ${BROWSER} tests on ${PLATFORM}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'One or more matrix cells failed.' }
+    }
+}

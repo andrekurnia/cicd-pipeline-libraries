@@ -1,0 +1,86 @@
+# =============================================================================
+# USE CASE : intermediate/02-monorepo-path-filters.yml
+# TIER     : INTERMEDIATE - monorepo CI that only builds what changed.
+# WHAT     : One `changes` job detects which folders were touched, then each
+#            service job runs only when its folder (or a shared lib) changed.
+#            A manual run (workflow_dispatch) forces every service to build.
+# REUSE    : copy to .github/workflows/<your-name>.yml; rename services in
+#            the `filters:` block and in the `if:` of each job.
+# PREREQUISITES: none - dorny/paths-filter@v3 needs no token for push/PR.
+# NOTE     : paths-filter compares against the base of the PR or the previous
+#            commit on push; on the very first push it falls back to all files.
+# =============================================================================
+name: Monorepo CI (path filters)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:                # force-build everything
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monorepo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+      shared: ${{ steps.filter.outputs.shared }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            shared:
+              - 'libs/common/**'
+            api:
+              - 'services/api/**'
+            web:
+              - 'services/web/**'
+
+  api:
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: services/api/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.shared == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: services/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

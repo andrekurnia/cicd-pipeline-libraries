@@ -1,0 +1,81 @@
+// =============================================================================
+// FILE:    Jenkinsfile.parallel-tests
+// PURPOSE: Splits testing into parallel stages (unit / API / UI / lint) that
+//          run at the same time, cutting total pipeline time.
+// STAGES:  Build -> (Unit || API || UI || Lint) in parallel
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Workspace Cleanup.
+// HOW IT WORKS:
+//   - Build creates artifacts, then `stash` makes them available to other
+//     workspaces. Each parallel branch runs in its OWN workspace, so every
+//     branch must `unstash` what it needs.
+//   - `failFast true` cancels the remaining branches as soon as one fails.
+// BEFORE YOU RUN: replace ./scripts/*.sh and report paths.
+// =============================================================================
+
+pipeline {
+    agent { label 'linux' }
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+        parallelsAlwaysFailFast()   // pipeline-wide equivalent of failFast true
+    }
+
+    stages {
+        stage('Build') {
+            steps {
+                sh './scripts/build.sh'
+                stash name: 'app', includes: 'build/**, scripts/**'
+            }
+        }
+
+        stage('Test Suites') {
+            failFast true
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        unstash 'app'
+                        sh './scripts/test-unit.sh'
+                    }
+                    post {
+                        always { junit testResults: 'reports/unit/*.xml', allowEmptyResults: true }
+                    }
+                }
+
+                stage('API Tests') {
+                    steps {
+                        unstash 'app'
+                        sh './scripts/test-api.sh'
+                    }
+                    post {
+                        always { junit testResults: 'reports/api/*.xml', allowEmptyResults: true }
+                    }
+                }
+
+                stage('UI Tests') {
+                    agent { label 'linux-chrome' }   // UI tests can require a special agent
+                    steps {
+                        unstash 'app'
+                        sh './scripts/test-ui.sh'
+                    }
+                    post {
+                        always { junit testResults: 'reports/ui/*.xml', allowEmptyResults: true }
+                    }
+                }
+
+                stage('Lint') {
+                    steps {
+                        unstash 'app'
+                        sh './scripts/lint.sh'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        failure { echo 'One or more test suites failed.' }
+        always  { cleanWs() }
+    }
+}

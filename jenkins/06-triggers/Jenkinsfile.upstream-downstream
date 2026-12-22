@@ -1,0 +1,62 @@
+// =============================================================================
+// FILE:    Jenkinsfile.upstream-downstream   (the DOWNSTREAM job: app-deploy)
+// PURPOSE: This is the second job of an upstream -> downstream chain. It runs
+//          automatically when the upstream job (app-build) finishes
+//          successfully, and receives parameters from it.
+// STAGES:  Deploy
+// PLUGINS: Pipeline Aggregate. (The upstream trigger is built into Jenkins.)
+// HOW THE CHAIN WORKS (two directions):
+//
+//   PUSH  - upstream job calls the `build` step (see README.md for the exact
+//           snippet). It can pass parameters and decide to wait or not.
+//   PULL  - downstream job (this file) declares `triggers { upstream(...) }`.
+//           Jenkins queues this job whenever the named upstream project
+//           finishes with at least the given result.
+//
+// TIP: Using PUSH only (`build job: ...` in the upstream) is enough to pass
+//      parameters. Do not use both for the same pair or you may deploy twice.
+// BEFORE YOU RUN: replace 'app-build' with your real upstream job name.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    triggers {
+        // Fires when 'app-build' finishes with SUCCESS or better.
+        // Threshold=SUCCESS means: only successful upstream builds trigger.
+        upstream(upstreamProjects: 'app-build', threshold: hudson.model.Result.SUCCESS)
+    }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    parameters {
+        // Defaults are used when the upstream does not pass parameters.
+        string(name: 'VERSION', defaultValue: '0', description: 'Build number produced by the upstream job')
+        booleanParam(name: 'RUN_SMOKE_TESTS', defaultValue: true, description: 'Run smoke tests after deploy')
+    }
+
+    stages {
+        stage('Deploy') {
+            steps {
+                echo "Deploying version ${params.VERSION} (triggered by upstream app-build)"
+                sh './scripts/deploy.sh staging "version-${params.VERSION}"'
+            }
+        }
+
+        stage('Smoke Tests') {
+            when { expression { return params.RUN_SMOKE_TESTS } }
+            steps {
+                sh './scripts/smoke-test.sh'
+            }
+        }
+    }
+
+    post {
+        failure { echo "Downstream deploy of version ${params.VERSION} failed." }
+        success { echo "Downstream deploy of version ${params.VERSION} succeeded." }
+    }
+}

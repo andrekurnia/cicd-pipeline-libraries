@@ -1,0 +1,67 @@
+# =============================================================================
+# FILE    : 01-basics/config-minimal.yml
+# PURPOSE : The smallest complete CircleCI config: lint -> test -> build with
+#           caching and a stored artifact.
+# USE FOR : Any Node.js project - the "hello world" of CircleCI.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# KEY IDEAS:
+#   - `version: 2.1` enables parameters, executors, commands, orbs.
+#   - `jobs:` defines WHAT runs; `workflows:` defines THE ORDER + triggers.
+#     A job not listed in a workflow never runs.
+#   - `cimg/*` are CircleCI's official, CI-optimised Docker images.
+#   - `restore_cache` / `save_cache` with a checksum key = lockfile cache.
+#   - `persist_to_workspace` / `attach_workspace` pass files between jobs.
+# LOCAL CHECK: install the CLI and run `circleci config validate`.
+# =============================================================================
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - npm-deps-{{ checksum "package-lock.json" }}
+            - npm-deps-
+
+      - run:
+          name: Install dependencies
+          command: npm ci
+
+      - save_cache:
+          key: npm-deps-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+            - node_modules
+
+      - run:
+          name: Lint
+          command: npm run lint
+
+      - run:
+          name: Test
+          command: npm test
+
+      - run:
+          name: Build
+          command: npm run build
+
+      - store_test_results:
+          path: reports/
+
+      - store_artifacts:
+          path: dist
+          destination: dist
+
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test
