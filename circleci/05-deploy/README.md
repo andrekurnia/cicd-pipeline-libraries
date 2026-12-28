@@ -1,4 +1,4 @@
-# CircleCI - 04 Deploy
+# CircleCI - 05 Deploy
 
 Deployment pipeline with an approval gate and automatic rollback.
 
@@ -13,6 +13,7 @@ Deployment pipeline with an approval gate and automatic rollback.
 ## k8s-deploy.yml
 
 **The approval gate:**
+
 ```yaml
 - hold:
     type: approval
@@ -21,12 +22,14 @@ Deployment pipeline with an approval gate and automatic rollback.
     requires: [hold]
     context: kube-production
 ```
+
 - `type: approval` is a virtual job that pauses the workflow; someone with
   access clicks *Approve* in the CircleCI UI (or via API). Nothing to configure
   in the repo. For stricter gates, use a restricted context on
   `deploy-production` and restrict who can approve (see below).
 
 **Contexts:**
+
 - A context is an org-level set of env vars (Org Settings -> Contexts).
   `context: kube-staging` injects all of its variables into that job only.
 - Put `KUBE_CONFIG_STAGING` (base64 kubeconfig), `KUBE_CONFIG_PRODUCTION`,
@@ -38,6 +41,7 @@ Deployment pipeline with an approval gate and automatic rollback.
   secrets. Combine with the `hold` job and the `branches: only: [main]` filter.
 
 **Job flow:**
+
 1. `test` -> `build-push` (machine executor builds + pushes, saves the
    short SHA to the workspace) -> `deploy-staging` (attach workspace, write
    kubeconfig, `kubectl set image`, wait for rollout, undo on failure, smoke
@@ -45,6 +49,7 @@ Deployment pipeline with an approval gate and automatic rollback.
    context).
 
 **Gotchas:**
+
 - `persist_to_workspace` in `build-push` + `attach_workspace` in the deploy
   jobs is how one SHA flows through the pipeline.
 - Secrets in contexts are masked in logs; do not echo them (`set -x` off).

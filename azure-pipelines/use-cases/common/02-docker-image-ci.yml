@@ -1,0 +1,90 @@
+# =============================================================================
+# USE CASE : common/02-docker-image-ci.yml
+# TIER     : COMMON - a CI pipeline for a container image.
+# WHAT     : Test -> build the image -> scan it with Trivy -> push to Azure
+#            Container Registry (push skipped on pull requests).
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; replace the
+#            service connection, image repository, registry and test command.
+# PREREQUISITES:
+#   - Service connection `acr-service-connection` (Docker Registry -> ACR).
+# HOW IT WORKS:
+#   - `Docker@2 command: build` builds the image on the agent, tagged with the
+#     full commit SHA (= immutable, traceable to the commit).
+#   - Trivy runs in a container with the agent's docker socket; the step looks
+#     up the local image by its tag, so it works whether or not Docker@2
+#     prefixes the registry host. HIGH/CRITICAL fixable CVEs fail the job so a
+#     vulnerable image is never pushed (`continueOnError: true` to soften).
+#   - `Docker@2 command: push` pushes the already-built image (no rebuild).
+#   - Pull requests: test + build + scan, no push.
+# =============================================================================
+name: Docker Image CI
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'   # CHANGE ME
+  containerRegistry: 'myregistry.azurecr.io'                   # CHANGE ME
+  imageRepository: 'my-service'                                # CHANGE ME
+  tag: '$(Build.SourceVersion)'
+
+stages:
+  - stage: Test
+    jobs:
+      - job: unit
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '20.x'
+          - bash: |
+              npm ci
+              npm test
+            displayName: 'Test'
+
+  - stage: Image
+    displayName: 'Build, scan, push'
+    dependsOn: Test
+    jobs:
+      - job: image
+        steps:
+          - task: Docker@2
+            displayName: 'Build image (no push)'
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: build
+              Dockerfile: '**/Dockerfile'
+              tags: |
+                $(tag)
+
+          - bash: |
+              set -euo pipefail
+              IMAGE=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep ":$(tag)$" | head -1)
+              if [ -z "${IMAGE}" ]; then
+                echo "No locally built image found for tag $(tag)"; exit 1
+              fi
+              echo "Scanning ${IMAGE}"
+              docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                aquasec/trivy:0.55.0 image \
+                --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+                "${IMAGE}"
+            displayName: 'Scan image with Trivy'
+
+          - task: Docker@2
+            displayName: 'Push image (not on pull requests)'
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: push
+              tags: |
+                $(tag)
+                latest

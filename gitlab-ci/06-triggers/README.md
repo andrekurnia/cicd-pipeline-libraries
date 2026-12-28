@@ -30,6 +30,7 @@ target branch, optional variables. The resulting pipeline has
   job failed (`when: on_success` would skip it).
 
 **Gotchas:**
+
 - Cron is evaluated in the schedule's timezone. GitLab.com defaults to UTC;
   the file header shows the conversion to Asia/Jakarta (WIB).
 - Scheduled pipelines run on whichever branch was configured; tags are not
@@ -55,6 +56,7 @@ pipeline where `$CI_COMMIT_TAG = v1.4.0` and `$CI_COMMIT_BRANCH` is empty.
    release job's artifacts too.
 
 **Gotchas:**
+
 - The tag must already exist when the pipeline runs (a push of the tag) - the
   `release:` keyword can also create tags, but here the tag is the trigger.
 - `release-assets` URLs need a public/project-member-accessible location;

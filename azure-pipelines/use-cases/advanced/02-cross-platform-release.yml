@@ -1,0 +1,100 @@
+# =============================================================================
+# USE CASE : advanced/02-cross-platform-release.yml
+# TIER     : ADVANCED - tag-driven, cross-platform release with checksums.
+# WHAT     : Push a v* tag -> build Go binaries for 4 OS/arch targets in a
+#            matrix -> download all artifacts -> write checksums.txt ->
+#            create a GitHub Release with every asset.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; replace
+#            `<OWNER>/<REPO>`, the main package (./cmd/app) and the matrix.
+# PREREQUISITES:
+#   - Secret variable `GITHUB_TOKEN` (a PAT with `repo` scope, or a
+#     fine-grained token with Contents: read/write on <OWNER>/<REPO>).
+#     Mapped into the step via env.
+# HOW IT WORKS:
+#   - Tag-only trigger: `branches: exclude: ['*']` disables branch CI and
+#     `tags: include: ['v*']` enables tag releases.
+#   - GOOS/GOARCH cross-compilation on one ubuntu agent (fast, no OS matrix).
+#   - Each matrix job publishes its own artifact `bin-<goos>-<goarch>`.
+#   - `download: current` fetches ALL artifacts of this run; checksums are
+#     computed over the exact files attached to the release.
+# =============================================================================
+name: Cross-Platform Release
+
+trigger:
+  branches:
+    exclude: ['*']
+  tags:
+    include: ['v*']
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  goVersion: '1.23.1'
+  tagName: $[replace(variables['Build.SourceBranch'], 'refs/tags/', '')]
+
+stages:
+  - stage: Build
+    displayName: 'Build release binaries'
+    jobs:
+      - job: build
+        timeoutInMinutes: 20
+        strategy:
+          maxParallel: 4
+          matrix:
+            linux_amd64:
+              goos: linux
+              goarch: amd64
+            linux_arm64:
+              goos: linux
+              goarch: arm64
+            darwin_amd64:
+              goos: darwin
+              goarch: amd64
+            windows_amd64:
+              goos: windows
+              goarch: amd64
+        steps:
+          - task: GoTool@0
+            displayName: 'Use Go $(goVersion)'
+            inputs:
+              version: $(goVersion)
+
+          - bash: |
+              set -euo pipefail
+              BIN="app-$(goos)-$(goarch)"
+              if [ "$(goos)" = "windows" ]; then
+                BIN="${BIN}.exe"
+              fi
+              CGO_ENABLED=0 GOOS="$(goos)" GOARCH="$(goarch)" \
+                go build -trimpath -ldflags="-s -w" -o "dist/${BIN}" ./cmd/app
+              ls -l "dist/${BIN}"
+            displayName: 'Build $(goos)/$(goarch)'
+
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: bin-$(goos)-$(goarch)
+            displayName: 'Publish bin-$(goos)-$(goarch)'
+
+  - stage: Release
+    displayName: 'Create GitHub Release'
+    dependsOn: Build
+    jobs:
+      - job: release
+        steps:
+          - download: current
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Pipeline.Workspace)"
+              mapfile -t FILES < <(find . -type f -name 'app-*' | sort)
+              printf '%s\n' "${FILES[@]}"
+              sha256sum "${FILES[@]}" | sed 's#  \./#  #' > checksums.txt
+              cat checksums.txt
+              gh release create "$(tagName)" "${FILES[@]}" checksums.txt \
+                --repo "<OWNER>/<REPO>" \
+                --title "$(tagName)" \
+                --generate-notes
+            displayName: 'Checksums + gh release create $(tagName)'
+            env:
+              GH_TOKEN: $(GITHUB_TOKEN)      # secret variable; mapped via env

@@ -5,12 +5,15 @@ complete config: copy it to `.circleci/config.yml`.
 
 | File | What it does |
 |------|--------------|
-| `01-webapp-cicd.yml` | Lint -> test -> build a Node web app (lint/test/build + npm cache keyed by `package-lock.json`) -> persist `dist/` to the workspace -> a deploy job on `main` that attaches the workspace and runs using the `deploy-staging` context. |
+| `01-webapp-cicd.yml` | Lint -> test -> build a Node web app (npm cache keyed by `package-lock.json`) -> persist `dist/` to the workspace -> a deploy job on `main` that attaches the workspace and runs using the `deploy-staging` context. |
+| `02-docker-image-ci.yml` | Test -> a `machine` executor job builds the image tagged with the full commit SHA -> Trivy scans it (fails on HIGH/CRITICAL fixable CVEs) -> pushes to the registry with `latest` on `main` (pull requests build + scan only). |
 
 ## Prerequisites
 
-- Context `deploy-staging` (Org Settings -> Contexts) with the deploy
-  credentials your deploy script needs.
+`01-webapp-cicd.yml` needs the context `deploy-staging` (Org Settings ->
+Contexts) with the deploy credentials your deploy script needs.
+`02-docker-image-ci.yml` needs the context `registry` with `IMAGE_NAME`,
+`REGISTRY_USER`, `REGISTRY_PASSWORD`, `REGISTRY_HOST`.
 
 ## Reuse
 

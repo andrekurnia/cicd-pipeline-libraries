@@ -12,11 +12,14 @@ cicd-pipeline-libraries/
 ├── README.md            <- you are here (tool comparison + concept mapping)
 ├── LICENSE              MIT license
 ├── CONTRIBUTING.md      conventions + checklist for extending the library
+├── CHANGELOG.md         release history (Keep a Changelog format)
+├── .github/             validation workflow + dependabot + actionlint config
+├── scripts/             structure checks + YAML syntax check (local or CI)
 ├── jenkins/             Declarative Pipeline (Jenkinsfile) + shared library
 ├── github-actions/      workflows (.github/workflows/*.yml)
 ├── gitlab-ci/           pipelines (.gitlab-ci.yml)
-├── azure-pipelines/     pipelines (azure-pipelines.yml)      [compact set]
-└── circleci/            configs (.circleci/config.yml)       [compact set]
+├── azure-pipelines/     pipelines (azure-pipelines.yml)
+└── circleci/            configs (.circleci/config.yml)
 ```
 
 Each tool folder has its own `README.md` (decision table, folder map,
@@ -60,8 +63,8 @@ Tool-specific extras:
 | Jenkins | `11-use-cases/` | the use-case tiers for Jenkins (same 6 scenarios as the other tools) |
 | GitHub Actions | `use-cases/` | 6 scenarios (2 per tier) |
 | GitLab CI | `use-cases/` | 6 scenarios (2 per tier) |
-| Azure Pipelines | `use-cases/` | 3 scenarios (1 per tier) - compact set |
-| CircleCI | `use-cases/` | 3 scenarios (1 per tier) - compact set |
+| Azure Pipelines | `use-cases/` | 6 scenarios (2 per tier) |
+| CircleCI | `use-cases/` | 6 scenarios (2 per tier) |
 
 ---
 
@@ -70,11 +73,11 @@ Tool-specific extras:
 | Tier | Scenario | Jenkins | GitHub Actions | GitLab CI | Azure Pipelines | CircleCI |
 |------|----------|---------|----------------|-----------|-----------------|----------|
 | common | Web app CI/CD (lint/test/build -> publish/deploy) | `common-webapp-cicd` | `common/01-webapp-pages-cicd` | `common/01-webapp-pages` | `common/01-webapp-cicd` | `common/01-webapp-cicd` |
-| common | Container image CI (test -> scan -> push) | `common-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` | (in `03-docker/build-push-acr`) | (in `02-docker/build-push`) |
+| common | Container image CI (test -> scan -> push) | `common-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` |
 | intermediate | Microservice release (staging -> approval -> prod -> rollback -> Slack) | `intermediate-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` |
-| intermediate | Monorepo change-based builds | `intermediate-monorepo-changes` | `intermediate/02-monorepo-path-filters` | `intermediate/02-monorepo-changes` | - | - |
+| intermediate | Monorepo change-based builds | `intermediate-monorepo-changes` | `intermediate/02-monorepo-path-filters` | `intermediate/02-monorepo-changes` | `intermediate/02-monorepo-changes` | `intermediate/02-monorepo-changes` |
 | advanced | GitOps release (CI commits manifests; Argo CD deploys) | `advanced-gitops-release` | `advanced/01-gitops-argocd-release` | `advanced/01-gitops-argocd-release` | `advanced/01-gitops-release` | `advanced/01-gitops-release` |
-| advanced | Cross-platform tag release with checksums | `advanced-crossplatform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` | - | - |
+| advanced | Cross-platform tag release with checksums | `advanced-crossplatform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` |
 
 Each `use-cases/README.md` explains reuse steps, prerequisites and what each
 tier adds over the previous one.
@@ -191,12 +194,39 @@ another.
 
 ---
 
+## Validation and automation
+
+Every push to `main` and every pull request runs
+[`.github/workflows/validate.yml`](.github/workflows/validate.yml):
+
+| Check | How | What it catches |
+|-------|-----|-----------------|
+| Structure and hygiene | `scripts/check-library.sh` | missing folder README, missing header block, tabs, CRLF, missing final newline |
+| YAML syntax | `scripts/validate_yaml.py` (PyYAML) | invalid YAML in any `*.yml` file |
+| GitHub Actions semantics | `actionlint` | bad expressions, unknown keys, `needs` typos in `github-actions/` |
+| Markdown style | `markdownlint-cli2` | heading / list / fence spacing in `*.md` |
+
+Run the repository checks locally before opening a pull request:
+
+```bash
+bash scripts/check-library.sh
+python3 scripts/validate_yaml.py
+```
+
+`.github/dependabot.yml` keeps the workflow's own actions up to date weekly.
+Actions pinned inside the `github-actions/` templates are bumped manually on
+purpose (see `CONTRIBUTING.md`). Release history is in
+[`CHANGELOG.md`](CHANGELOG.md).
+
+---
+
 ## Contributing
 
 Want to add a pipeline file or a whole new tool folder? Read
 [`CONTRIBUTING.md`](CONTRIBUTING.md) - it defines the header format,
 naming, ground rules, the documentation checklist, and which index tables
-need a new row when you add something.
+need a new row when you add something. The validation workflow above runs
+automatically on your pull request.
 
 ## License
 

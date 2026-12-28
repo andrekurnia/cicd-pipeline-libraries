@@ -1,0 +1,133 @@
+# =============================================================================
+# USE CASE : intermediate/02-monorepo-changes.yml
+# TIER     : INTERMEDIATE - monorepo pipeline that only builds what changed.
+# WHAT     : A `detect` job diffs the commit (or a PR against main) and writes
+#            `true`/`false` flags to the workspace; each service job attaches
+#            the workspace and calls `circleci step halt` when its flag is
+#            false, so unchanged areas cost only a few seconds.
+# REUSE    : copy to `.circleci/config.yml`; rename services and path
+#            patterns; change `main` to your default branch if different.
+# PREREQUISITES: none.
+# HOW CHANGES ARE COMPUTED:
+#   - Pull requests: git diff against `origin/main` (merge-base).
+#   - Branch pushes: git diff against the previous commit.
+#   - First commit / missing history: everything counts as changed.
+#   - A change in `libs/common/` or `.circleci/` marks all services changed.
+# WHY THIS SHAPE: CircleCI has no `rules: changes:` - workflow `filters:`
+#   only understand branch/tag names, so change detection is a job + flags.
+# =============================================================================
+version: 2.1
+
+jobs:
+  detect:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - run:
+          name: Compute changed areas
+          command: |
+            set -eu
+            if [ -n "${CIRCLE_PULL_REQUEST:-}" ]; then
+              git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+              CHANGED=$(git diff --name-only origin/main...HEAD)
+            elif git rev-parse --verify --quiet HEAD~1 > /dev/null; then
+              CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            else
+              CHANGED="FORCE"
+            fi
+
+            echo "Changed files:"
+            echo "${CHANGED:-<none>}"
+
+            shared=false
+            if [ "${CHANGED}" = "FORCE" ] || echo "${CHANGED}" | grep -qE '^(libs/common/|\.circleci/)'; then
+              shared=true
+            fi
+            api=false
+            if [ "${shared}" = "true" ] || echo "${CHANGED}" | grep -qE '^services/api/'; then
+              api=true
+            fi
+            web=false
+            if [ "${shared}" = "true" ] || echo "${CHANGED}" | grep -qE '^services/web/'; then
+              web=true
+            fi
+
+            mkdir -p .changes
+            echo "${shared}" > .changes/shared
+            echo "${api}" > .changes/api
+            echo "${web}" > .changes/web
+            echo "shared=${shared} api=${api} web=${web}"
+      - persist_to_workspace:
+          root: .
+          paths:
+            - .changes
+
+  shared:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Build libs/common if changed
+          command: |
+            if [ "$(cat .changes/shared)" != "true" ]; then
+              echo "No changes in libs/common - skipping."
+              circleci step halt
+            fi
+            cd libs/common
+            npm ci
+            npm run lint
+            npm test
+
+  api:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Build services/api if changed
+          command: |
+            if [ "$(cat .changes/api)" != "true" ]; then
+              echo "No changes in services/api - skipping."
+              circleci step halt
+            fi
+            cd services/api
+            npm ci
+            npm test
+            npm run build
+
+  web:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Build services/web if changed
+          command: |
+            if [ "$(cat .changes/web)" != "true" ]; then
+              echo "No changes in services/web - skipping."
+              circleci step halt
+            fi
+            cd services/web
+            npm ci
+            npm run lint
+            npm test
+            npm run build
+
+workflows:
+  ci:
+    jobs:
+      - detect
+      - shared:
+          requires: [detect]
+      - api:
+          requires: [detect]
+      - web:
+          requires: [detect]

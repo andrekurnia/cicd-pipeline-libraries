@@ -14,6 +14,7 @@ covers the remaining trigger types.
 ## tag-release-and-chaining.yml
 
 **Tag trigger:**
+
 - `trigger: tags: include: ['v*']` (alongside `branches: include: [main]`).
 - In a tag run, `Build.SourceBranch` = `refs/tags/v1.4.0`. The file derives
   `tagName` with a runtime expression: `$[replace(variables['Build.SourceBranch'], 'refs/tags/', '')]`.
@@ -23,6 +24,7 @@ covers the remaining trigger types.
   `trigger: branches: include:` / `tags: exclude: ['*']`.
 
 **Pipeline completion trigger:**
+
 ```yaml
 resources:
   pipelines:
@@ -32,16 +34,19 @@ resources:
         branches:
           include: [main]
 ```
+
 The pipeline runs when `Upstream Build` completes successfully on `main`.
 Remove the `resources:` block if you only want tag/branch triggers.
 
 **GitHub Release step:**
+
 - `gh` CLI is preinstalled on `ubuntu-latest`.
 - `GITHUB_TOKEN` is a secret pipeline variable (PAT with `repo` scope, or a
   service-connection-derived token). Secrets MUST be mapped through `env:`;
   `$(GITHUB_TOKEN)` is not exposed to scripts automatically.
 
 **Gotchas:**
+
 - The tag must exist before the release step - here the pipeline is triggered
   by the tag push, so it does.
 - `gh release create` fails with "already exists" if re-run for the same tag;

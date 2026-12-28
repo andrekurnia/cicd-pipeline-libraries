@@ -55,6 +55,7 @@ and `.Values.image.tag`.
 ## Jenkinsfile.ssh-deploy
 
 **Layout on the server:**
+
 ```
 /var/www/my-app/
   releases/
@@ -64,6 +65,7 @@ and `.Values.image.tag`.
 ```
 
 **How it works:**
+
 1. `sshagent(credentials: [...])` loads the deploy key into a temporary agent.
 2. `mkdir -p releases/$BUILD_NUMBER` on the server.
 3. `rsync -az --delete dist/ host:releases/$BUILD_NUMBER/` uploads the build.
@@ -74,6 +76,7 @@ and `.Values.image.tag`.
 re-run an older build's deploy stage).
 
 **Notes:**
+
 - `StrictHostKeyChecking=accept-new` trusts the host key on first contact
   (OpenSSH 7.6+). For stricter security pre-populate `~/.ssh/known_hosts`.
 - `mv -T` is GNU coreutils (Linux). On BSD/macOS servers drop `-T`.
@@ -105,6 +108,7 @@ re-run an older build's deploy stage).
 staging is promoted to production - no rebuild between environments.
 
 **Flow:**
+
 1. **Build** - produces `dist/`, `stash`es it, archives it.
 2. **Deploy Staging** - `unstash`, deploy, hit `/health` to smoke test.
 3. **Approve Production** - `input` directive pauses the build until a member

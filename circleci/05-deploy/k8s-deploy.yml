@@ -1,5 +1,5 @@
 # =============================================================================
-# FILE    : 04-deploy/k8s-deploy.yml
+# FILE    : 05-deploy/k8s-deploy.yml
 # PURPOSE : Test -> build & push image -> deploy staging -> manual approval
 #           (hold job) -> deploy production, with automatic rollback when a
 #           rollout fails.

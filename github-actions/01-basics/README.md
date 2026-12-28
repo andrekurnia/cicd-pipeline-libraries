@@ -16,6 +16,7 @@ Workflow templates live anywhere in this library; **copy them into
 ## ci-minimal.yml
 
 The smallest workflow worth having. Concepts shown:
+
 - `on:` = triggers. `pull_request:` with no config = all PR events.
 - `permissions: contents: read` = least-privilege `GITHUB_TOKEN`.
 - `jobs.<id>.runs-on` = runner image (`ubuntu-latest`, `windows-latest`, `macos-latest`).
@@ -25,6 +26,7 @@ The smallest workflow worth having. Concepts shown:
 ## build-test-package.yml
 
 Adds the reporting/artifact layer most CI needs:
+
 - `if: always()` makes the report upload run even when the Test step failed
   (otherwise steps after a failure are skipped by default).
 - `actions/upload-artifact@v4` requires a **unique name** per upload.

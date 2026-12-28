@@ -25,6 +25,7 @@ staging -> production promotion with a manual gate.
 - `environment: url:` puts a link to the running app in the pipeline view.
 
 **Gotchas:**
+
 - Make the deployment strategy's `progressDeadlineSeconds` shorter than your
   `--timeout` so rollout status fails fast instead of hanging.
 - The health check (`curl https://staging.example.com/health`) runs after the
@@ -37,6 +38,7 @@ staging -> production promotion with a manual gate.
 ## ssh-deploy.yml
 
 **Release layout on the server:**
+
 ```
 /srv/myapp/
   releases/
@@ -55,6 +57,7 @@ staging -> production promotion with a manual gate.
   previous folder.
 
 **Gotchas:**
+
 - `DEPLOY_PATH`, `SSH_HOST` are not secrets; `SSH_PRIVATE_KEY` must be masked.
 - If the job hangs on "Host key verification failed", `SSH_KNOWN_HOSTS` is
   stale or missing.
@@ -74,6 +77,7 @@ staging -> production promotion with a manual gate.
   cheaper invalidation, e.g. `/index.html` and `/assets/*`).
 
 **Gotchas:**
+
 - The IAM role's trust policy should restrict `token.actions.githubusercontent.com`
   style claims for GitLab: `gitlab.com:sub` like
   `project_path:<group>/<project>:ref_type:branch:ref:main`.
@@ -94,6 +98,7 @@ staging -> production promotion with a manual gate.
   role-based approval gates and restrict who can deploy.
 
 **Gotchas:**
+
 - `needs: [deploy-staging]` means production only becomes playable after
   staging succeeded - that is the staging gate.
 - Protected variables (like `KUBE_CONFIG_PRODUCTION`) are only available to

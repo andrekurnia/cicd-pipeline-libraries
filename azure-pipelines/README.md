@@ -33,7 +33,7 @@ language.
 |--------------|----------------|
 | Smallest complete lint/test/build pipeline | `01-basics/ci-minimal.yml` |
 | Typed parameters, schedules (UTC), conditions | `01-basics/parameters-and-triggers.yml` |
-| CI for Node.js / Java | `02-languages/nodejs.yml`, `java-maven.yml` |
+| CI for Node.js / Java / Python / Go | `02-languages/nodejs.yml`, `java-maven.yml`, `python.yml`, `go.yml` |
 | Build and push an image to ACR | `03-docker/build-push-acr.yml` |
 | Integration tests with Postgres + Redis | `03-docker/services-integration-test.yml` |
 | Run tests across many versions in parallel | `04-testing-quality/matrix-tests.yml` |
@@ -44,6 +44,8 @@ language.
 | Handle secrets, secure files, OIDC | `07-security/secrets-and-service-connections.yml` |
 | Send Slack notifications | `08-notifications/slack-notify.yml` |
 | Reuse steps across pipelines | `09-advanced/pipeline-with-templates.yml` + `build-steps-template.yml` |
+| Only build what changed in a monorepo | `use-cases/intermediate/02-monorepo-changes.yml` |
+| Tag-driven cross-platform release | `use-cases/advanced/02-cross-platform-release.yml` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -56,9 +58,11 @@ azure-pipelines/
 ├── 01-basics/                         trigger, pool, steps, parameters
 │   ├── ci-minimal.yml
 │   └── parameters-and-triggers.yml
-├── 02-languages/                      Node.js and Java (Maven)
+├── 02-languages/                      Node.js, Java (Maven), Python, Go
 │   ├── nodejs.yml
-│   └── java-maven.yml
+│   ├── java-maven.yml
+│   ├── python.yml
+│   └── go.yml
 ├── 03-docker/                         ACR build/push + service containers
 │   ├── build-push-acr.yml
 │   └── services-integration-test.yml
@@ -79,9 +83,9 @@ azure-pipelines/
 │   └── pipeline-with-templates.yml
 └── use-cases/                         end-to-end pipelines by tier
     ├── README.md
-    ├── common/                        01-webapp-cicd.yml
-    ├── intermediate/                  01-microservice-release.yml
-    └── advanced/                      01-gitops-release.yml
+    ├── common/                        01-webapp-cicd.yml, 02-docker-image-ci.yml
+    ├── intermediate/                  01-microservice-release.yml, 02-monorepo-changes.yml
+    └── advanced/                      01-gitops-release.yml, 02-cross-platform-release.yml
 ```
 
 ---
@@ -177,7 +181,7 @@ stages:
 
 | Task / resource | Used by |
 |-----------------|---------|
-| `NodeTool@0`, `JavaToolInstaller@0`, `Cache@2` | `02-languages/` |
+| `NodeTool@0`, `GoTool@0`, `UsePythonVersion@0`, `JavaToolInstaller@0`, `Cache@2` | `02-languages/` |
 | `Docker@2` (needs a Docker Registry service connection) | `03-docker/`, use cases |
 | `resources: containers` + job `services:` | `03-docker/services-integration-test.yml` |
 | `PublishTestResults@2`, `PublishCodeCoverageResults@2` | `02-languages/nodejs.yml` |

@@ -20,6 +20,7 @@ Install/Deps -> Lint (or Vet) -> Test (publish JUnit) -> Build/Package (archive 
 ```
 
 Every file includes:
+
 - `options` with timeout, build rotation and timestamps.
 - `post { always { cleanWs() } }` so nothing leaks onto the agent.
 - A header comment listing placeholders you must change.
@@ -27,12 +28,14 @@ Every file includes:
 ## Things that differ per language
 
 **Node.js**
+
 - `npm ci` needs a committed `package-lock.json`.
 - Default `npm test` output is not JUnit XML. Configure your reporter
   (for example `jest-junit`) to write `reports/junit.xml`, or the `junit`
   step will find nothing (`allowEmptyResults: true` keeps the build green).
 
 **Java / Maven**
+
 - `args '-v /root/.m2:/root/.m2'` reuses the Maven cache between builds.
   Remove it if the agent's `/root/.m2` does not exist or you want isolation.
 - `-B` runs Maven in batch mode, which keeps logs clean.
@@ -41,11 +44,13 @@ Every file includes:
   Tool names must match **Manage Jenkins -> Tools** exactly.
 
 **Python**
+
 - Packages are installed inside the throwaway container, so there is no venv
   step to clean up.
 - `python -m build --wheel` requires a `pyproject.toml` (or `setup.py`).
 
 **Go**
+
 - `go test` cannot produce JUnit XML by itself; use `gotestsum` if you need
   Jenkins test trends.
 - `-race` needs cgo, so it is intentionally not used with `CGO_ENABLED=0`.

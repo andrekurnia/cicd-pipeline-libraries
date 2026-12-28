@@ -19,6 +19,7 @@ and slow to reason about. With child pipelines the parent graph has one
 "bridge" job per service, and each bridge has its own mini-pipeline.
 
 **Parent side:**
+
 ```yaml
 trigger-api:
   stage: triggers
@@ -30,6 +31,7 @@ trigger-api:
     SERVICE: api
     SERVICE_DIR: services/api
 ```
+
 - `trigger:` cannot be combined with `script:` in the same job.
 - `strategy: depend` makes the parent wait and mirror the child's status.
   Without it the bridge turns green as soon as the child starts.
@@ -38,6 +40,7 @@ trigger-api:
   child for services whose files changed.
 
 **Child side (`child-pipeline.yml`, placed under `ci/`):**
+
 - A normal pipeline file with its own `stages:`.
 - `before_script: cd "$SERVICE_DIR"` moves every job into the service folder.
 - Artifact paths are written relative to the repo root with a glob
@@ -48,6 +51,7 @@ trigger-api:
   is the usual next step when the list of services is generated.
 
 **Gotchas:**
+
 - Child pipelines do not share artifacts or stages with the parent.
 - A failing child with `strategy: depend` fails the parent's bridge job.
 - Variables defined at the parent's top level are NOT automatically passed
@@ -59,6 +63,7 @@ trigger-api:
 ## extends-and-include.yml
 
 **`extends:` rules:**
+
 - Deep-merges hashes (`image`, `cache`, `artifacts` keys combine).
 - Replaces arrays (`script`, `rules`, `tags` are taken from the job, not
   merged) - so a job that sets `script:` fully overrides the template's.
@@ -75,6 +80,7 @@ trigger-api:
 | `template:` | GitLab-maintained templates (eg. `Security/SAST.gitlab-ci.yml`) | versioned with GitLab |
 
 **Gotchas:**
+
 - Includes are evaluated before the pipeline is created; a broken included
   file fails the whole pipeline with a config error.
 - Included templates often define their own jobs and stages - check the

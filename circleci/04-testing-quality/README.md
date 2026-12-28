@@ -1,4 +1,4 @@
-# CircleCI - 03 Testing & Quality
+# CircleCI - 04 Testing & Quality
 
 Parallel matrices and service-backed integration tests.
 
@@ -13,12 +13,14 @@ Parallel matrices and service-backed integration tests.
 ## matrix-tests.yml
 
 **Workflow matrix:**
+
 ```yaml
 - test:
     matrix:
       parameters:
         node-version: ["18.20", "20.11", "22.4"]
 ```
+
 - The job declares `parameters:` (with type/default); the `matrix` block
   expands one job into N in the workflow graph, each with a different value.
 - Inside the job use `<< parameters.node-version >>` - it even works in
@@ -28,6 +30,7 @@ Parallel matrices and service-backed integration tests.
   sharding a single test suite - not used here.
 
 **Service containers (integration job):**
+
 - The second entry under `docker:` (`cimg/postgres:16.4`) starts alongside
   the primary container; the primary reaches it at `localhost:5432`.
 - `environment:` under the service configures the official Postgres image
@@ -36,6 +39,7 @@ Parallel matrices and service-backed integration tests.
   start != DB ready.
 
 **Gotchas:**
+
 - A matrix cell that fails marks the whole workflow failed, but sibling cells
   keep running (there is no fail-fast toggle like some other tools).
 - Service containers add startup time to every job - keep heavy services on

@@ -30,6 +30,7 @@ GitLab has no `post {}` block. Instead:
   themselves - they are only templates.
 
 **The Slack payload:**
+
 - `$SLACK_WEBHOOK_URL` comes from CI/CD variables (Masked).
 - `printf` builds JSON with a colour attachment (`#36a64f` green, `#cf222e` red),
   the pipeline id, project, ref and a clickable link to `$CI_PIPELINE_URL`.
@@ -38,6 +39,7 @@ GitLab has no `post {}` block. Instead:
   and the main result is already decided).
 
 **Gotchas:**
+
 - Escaping backticks/asterisks: Slack mrkdwn uses `*bold*` and `` `code` ``;
   in shell double quotes the backticks must be escaped (`\``) or the shell
   tries to run a command.

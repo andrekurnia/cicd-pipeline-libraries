@@ -29,6 +29,7 @@ add an axis like `shard: [1, 2, 3, 4]` and pass it to your test runner
 ## sonarqube-quality.yml
 
 **Setup checklist:**
+
 1. Settings -> Secrets and variables -> Actions:
    - **Variable** `SONAR_HOST_URL` (`https://sonarcloud.io` or your server)
    - **Secret** `SONAR_TOKEN`

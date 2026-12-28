@@ -18,6 +18,7 @@ build an image, define the build environment, or spin up test services.
 **Flow:** `docker.withRegistry(...) { docker.build(...); image.push(); image.push('latest') }`
 
 **How the pieces work:**
+
 - `docker.withRegistry(url, credentialsId)` logs into the registry for the
   duration of the block. `credentialsId` is a **Username with password**
   Jenkins credential.
@@ -48,6 +49,7 @@ production. In a real pipeline restrict it, e.g. with
 exact same tool versions, and Jenkins agents stay clean (only Docker installed).
 
 **How it works:**
+
 1. On every build Jenkins runs `docker build` on `docker/Dockerfile.ci`
    (`dir` + `filename`).
 2. All `stages` run inside a container started from that image, with the
@@ -57,11 +59,13 @@ exact same tool versions, and Jenkins agents stay clean (only Docker installed).
 4. `additionalBuildArgs '--pull'` forces Docker to check for a newer base image.
 
 **Dockerfile.ci usually looks like:**
+
 ```dockerfile
 FROM node:20-alpine
 RUN apk add --no-cache make git
 WORKDIR /ws
 ```
+
 (No `COPY`/`CMD` needed - Jenkins mounts the code and runs its own command.)
 
 ---
@@ -72,6 +76,7 @@ WORKDIR /ws
 mocks, while staying isolated per build.
 
 **How it works:**
+
 1. `docker compose -f docker-compose.test.yml up -d --wait` starts services in
    the background and blocks until health checks pass.
 2. The test script talks to the services via `localhost:<published port>`
@@ -80,6 +85,7 @@ mocks, while staying isolated per build.
    removes containers **and volumes** even if the tests failed.
 
 **Gotchas:**
+
 - `--wait` needs Docker Compose v2.17 or newer.
 - Tests run on the agent host (not inside compose), so the agent needs the
   test runtime installed, or run this from a docker-agent stage instead.

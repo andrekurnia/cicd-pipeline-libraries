@@ -41,6 +41,7 @@ metadata-action, and add the registry credentials as secrets.
 ## services-integration-test.yml
 
 **How services work:**
+
 1. Runner starts each `services` container before the job's steps.
 2. `ports: ["5432:5432"]` publishes the port on the runner's `localhost`.
 3. `options: --health-cmd ...` makes the runner wait until health checks pass
@@ -48,10 +49,12 @@ metadata-action, and add the registry credentials as secrets.
 4. Your test step connects to `localhost:5432` using the URL in `env:`.
 
 **Two `env:` blocks - don't confuse them:**
+
 - `services.postgres.env` = variables inside the Postgres container
   (`POSTGRES_DB`, ...).
 - `jobs.<id>.env` = variables for your own steps (`DATABASE_URL`, ...).
 
 **When to use something else:**
+
 - Multiple apps + a shared network -> use `docker compose` in a step.
 - Tests that should run *inside* a built image -> job-level `container:`.

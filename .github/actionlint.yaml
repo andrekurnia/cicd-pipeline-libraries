@@ -1,0 +1,8 @@
+# actionlint configuration (https://github.com/rhysd/actionlint/blob/main/docs/configuring.md)
+# caller-workflow.yml intentionally calls a local reusable workflow that only
+# exists once the file is copied into a consuming repository, so actionlint
+# cannot resolve the path here. Every other check still applies to the file.
+paths:
+  "github-actions/09-advanced/caller-workflow.yml":
+    ignore:
+      - "^could not read reusable workflow file"

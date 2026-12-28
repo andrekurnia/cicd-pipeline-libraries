@@ -1,0 +1,65 @@
+# =============================================================================
+# FILE    : 02-languages/go.yml
+# PURPOSE : Go CI: module download -> vet -> test (race + coverage) -> build.
+# USE FOR : Go services / CLIs that use go modules.
+# HOW TO  : copy to `.circleci/config.yml` in your repo; point the build at
+#           your main package (default here: ./cmd/app).
+# KEY IDEAS:
+#   - `cimg/go:1.23.1` is CircleCI's official Go image.
+#   - GOPATH is set explicitly so the module cache path
+#     (`$GOPATH/pkg/mod`) is stable and cacheable.
+#   - `go test -race` catches data races; `-coverprofile` records coverage.
+#   - The binary and the coverage profile are stored as artifacts.
+# =============================================================================
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/go:1.23.1
+    environment:
+      GOPATH: /home/circleci/go
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - go-mod-{{ checksum "go.sum" }}
+            - go-mod-
+
+      - run:
+          name: Vet
+          command: go vet ./...
+
+      - run:
+          name: Test (race + coverage)
+          command: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+
+      - save_cache:
+          key: go-mod-{{ checksum "go.sum" }}
+          paths:
+            - /home/circleci/go/pkg/mod
+
+      - run:
+          name: Build
+          command: |
+            CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/app ./cmd/app
+            go tool cover -func=coverage.out | tail -1
+
+      - store_artifacts:
+          path: dist
+          destination: dist
+
+      - store_artifacts:
+          path: coverage.out
+          destination: coverage
+
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test

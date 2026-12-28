@@ -24,6 +24,7 @@ Container image builds and container-backed integration tests.
 - The `condition:` expressions keep PR builds from pushing.
 
 **Gotchas:**
+
 - Do not hardcode registry passwords; the service connection is the secret store.
 - `Dockerfile: '**/Dockerfile'` finds a Dockerfile anywhere in the repo - set
   an explicit path if you have several.
@@ -46,6 +47,7 @@ Container image builds and container-backed integration tests.
   are for a throwaway test database only.
 
 **Gotchas:**
+
 - Container services require a Linux agent (`ubuntu-latest`).
 - Service containers share the agent network: if you run several jobs on the
   same agent concurrently, ports can clash - Microsoft-hosted agents run one

@@ -11,8 +11,11 @@ Each tier builds on the previous one and adds what teams usually need next.
 | Tier | File | What you get |
 |------|------|--------------|
 | **common** | `common/01-webapp-cicd.yml` | Web app lint -> test -> build -> workspace -> deploy staging on main via a context. |
+| **common** | `common/02-docker-image-ci.yml` | Container image CI: test -> `machine` executor builds the image (commit-SHA tag) -> Trivy scan (blocking on HIGH/CRITICAL) -> push on main only. |
 | **intermediate** | `intermediate/01-microservice-release.yml` | Full release: test -> push image -> staging deploy + smoke test -> `hold` approval -> production deploy with auto-rollback -> Slack success/failure. |
+| **intermediate** | `intermediate/02-monorepo-changes.yml` | Monorepo: a `detect` job diffs the commit/PR, writes flags to the workspace; each service job calls `circleci step halt` when its area is unchanged. |
 | **advanced** | `advanced/01-gitops-release.yml` | GitOps: CI commits the new image tag into Kustomize overlays in a separate repo (parameterised `bump-overlay` job); Argo CD syncs the cluster. |
+| **advanced** | `advanced/02-cross-platform-release.yml` | Tag-driven release: `v1.4.0` tag -> workflow matrix cross-compiles 6 Go binaries -> sha256 checksums -> `gh release create` with all assets. |
 
 ## How to reuse a use case
 
@@ -25,8 +28,11 @@ Each tier builds on the previous one and adds what teams usually need next.
 | File | Contexts / config |
 |------|-------------------|
 | `01-webapp-cicd.yml` | context `deploy-staging` |
+| `02-docker-image-ci.yml` | context `registry` (`IMAGE_NAME`, `REGISTRY_USER`, `REGISTRY_PASSWORD`, `REGISTRY_HOST`) |
 | `01-microservice-release.yml` | `kube-staging`, `kube-production`, `notify` (see file header for keys) |
+| `02-monorepo-changes.yml` | none |
 | `01-gitops-release.yml` | context `gitops` (`GITOPS_TOKEN`, `GITOPS_USER`, `GITOPS_REPO`, registry + image vars) |
+| `02-cross-platform-release.yml` | context `release` (`GITHUB_TOKEN`); replace `<OWNER>/<REPO>` |
 
 4. Validate locally: `circleci config validate`.
 
@@ -36,6 +42,7 @@ Each tier builds on the previous one and adds what teams usually need next.
 COMMON
   cache + workspace        npm cache keyed by lockfile; dist passed via workspace
   context-scoped deploy    deploy job only on main, secrets from context
+  image CI (02)            machine executor: docker build -> trivy scan -> push
 
 INTERMEDIATE
   + machine executor       docker build/push of the image (short-SHA tag)
@@ -44,12 +51,15 @@ INTERMEDIATE
   + production context     separate restricted context for prod secrets
   + auto-rollback          rollout status fails -> kubectl rollout undo
   + notifications          notify-success / notify-failure with when: on_success / on_fail
+  + monorepo (02)          detect job diffs + workspace flags + circleci step halt
 
 ADVANCED
   + parameterised job      bump-overlay with overlay: staging|production
   + GitOps handoff         clone gitops repo, kustomize edit set image, push
   + pinned kustomize       release tarball v5.4.3 installed in the job
   + approval before prod   hold job between staging and production bumps
+  + cross-platform (02)    tag-only filters, workflow matrix (goos x goarch),
+                           per-job workspace paths, checksums, gh release
 ```
 
 ## Which use case should I start from?
@@ -57,9 +67,12 @@ ADVANCED
 | Situation | Start with |
 |-----------|------------|
 | Ordinary web/app repo | `common/01-webapp-cicd.yml` |
+| Container image pipeline | `common/02-docker-image-ci.yml` |
 | Microservice on Kubernetes | `intermediate/01-microservice-release.yml` |
+| Monorepo with several services | `intermediate/02-monorepo-changes.yml` |
 | GitOps shop (Argo CD / Flux) | `advanced/01-gitops-release.yml` |
-| Multi-version library tests | `03-testing-quality/matrix-tests.yml` |
+| Go CLI / cross-platform binaries | `advanced/02-cross-platform-release.yml` |
+| Multi-version library tests | `04-testing-quality/matrix-tests.yml` |
 
 ## Gotchas that apply to all of these
 
@@ -74,3 +87,8 @@ ADVANCED
   there is no `${{ }}` in CircleCI config.
 - The machine executor bills more credits than Docker executors - use it for
   jobs that really need Docker/build tools.
+- CircleCI has no path-based change filter: `filters:` only match branch/tag
+  names, so monorepo change detection is a job that diffs the commit and
+  writes flags to the workspace (`circleci step halt` skips unchanged jobs).
+- Matrix jobs run in parallel: persist each one to its own workspace folder,
+  otherwise concurrent `persist_to_workspace` calls can collide.

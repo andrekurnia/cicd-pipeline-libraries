@@ -1,0 +1,70 @@
+# =============================================================================
+# USE CASE : common/02-docker-image-ci.yml
+# TIER     : COMMON - a CI pipeline for a container image.
+# WHAT     : Test -> build the image (commit-SHA tag) -> scan it with Trivy
+#            -> push to the registry (on main only).
+# REUSE    : copy to `.circleci/config.yml`; replace the context keys and the
+#            test commands.
+# PREREQUISITES:
+#   - Context `registry` with IMAGE_NAME, REGISTRY_USER, REGISTRY_PASSWORD,
+#     REGISTRY_HOST.
+# KEY IDEAS:
+#   - The build/scan/push job uses the `machine` executor because it needs a
+#     real Docker daemon (no deprecated setup_remote_docker).
+#   - Trivy runs in a container with the host docker socket; HIGH/CRITICAL
+#     fixable CVEs fail the job so a vulnerable image is never pushed.
+#   - Push happens only on main (filters); pull requests build + scan only.
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  build-scan-push:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+
+      - run:
+          name: Build image
+          command: |
+            docker build -t "$IMAGE_NAME:$CIRCLE_SHA1" .
+
+      - run:
+          name: Scan image with Trivy
+          command: |
+            docker run --rm \
+              -v /var/run/docker.sock:/var/run/docker.sock \
+              aquasec/trivy:0.55.0 image \
+              --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+              "$IMAGE_NAME:$CIRCLE_SHA1"
+
+      - run:
+          name: Push image
+          command: |
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker push "$IMAGE_NAME:$CIRCLE_SHA1"
+            if [ "$CIRCLE_BRANCH" = "main" ]; then
+              docker tag "$IMAGE_NAME:$CIRCLE_SHA1" "$IMAGE_NAME:latest"
+              docker push "$IMAGE_NAME:latest"
+            fi
+
+workflows:
+  ci:
+    jobs:
+      - test
+      - build-scan-push:
+          requires: [test]
+          context: registry
+          filters:
+            branches:
+              only: main
+            tags:
+              ignore: /.*/

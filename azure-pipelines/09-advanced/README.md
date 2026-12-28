@@ -28,6 +28,7 @@ steps:
     inputs:
       versionSpec: ${{ parameters.nodeVersion }}
 ```
+
 ```yaml
 # azure-pipelines.yml
 steps:

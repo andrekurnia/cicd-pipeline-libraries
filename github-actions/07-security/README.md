@@ -29,6 +29,7 @@
 Map to `env:` first and test `if: env.X != ''` (or, on a job, check in a step).
 
 **Where to store what:**
+
 - *Settings -> Secrets and variables -> Actions*: repo secrets + variables.
 - *Settings -> Environments*: secrets limited to jobs targeting that environment.
 - `GITHUB_TOKEN`: automatic, scoped per job by `permissions:`; expires after the run.
@@ -38,6 +39,7 @@ Map to `env:` first and test `if: env.X != ''` (or, on a job, check in a step).
 ## trivy-sarif-scan.yml
 
 **Flow:**
+
 1. `docker run aquasec/trivy fs` scans code, deps and committed secrets;
    writes `trivy.sarif`. `set +e` keeps the step alive on findings and the
    exit code is stored in a step output.

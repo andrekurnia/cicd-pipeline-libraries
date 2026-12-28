@@ -26,6 +26,7 @@
 the previous day, so Mon-Fri Jakarta = `0 19 * * 0-4` (Sun-Thu UTC).
 
 **Facts people forget:**
+
 - Schedules run on the latest commit of the **default branch**.
 - GitHub disables scheduled workflows after **60 days** of repo inactivity.
 - Peak-hour runs can be delayed; never build time-critical logic on exact minutes.

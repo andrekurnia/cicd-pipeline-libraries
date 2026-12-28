@@ -64,6 +64,7 @@ schedule line (inside the Groovy string it is a real newline).
 There are two ways to chain jobs - use **one**, not both.
 
 **PUSH - upstream job adds this step** (can pass parameters, wait or not):
+
 ```groovy
 stage('Trigger Deploy') {
     steps {
@@ -76,6 +77,7 @@ stage('Trigger Deploy') {
     }
 }
 ```
+
 - `wait: false` -> upstream finishes immediately; `wait: true` (default)
   blocks until the downstream job finishes.
 - `propagate: true` (default, only matters when `wait: true`) -> if the
@@ -83,9 +85,11 @@ stage('Trigger Deploy') {
   record it.
 
 **PULL - downstream job (the file in this folder)** declares:
+
 ```groovy
 triggers { upstream(upstreamProjects: 'app-build', threshold: hudson.model.Result.SUCCESS) }
 ```
+
 - `threshold: SUCCESS` = only trigger when upstream succeeds.
   `UNSTABLE` would also trigger on unstable builds, etc.
 - This form cannot pass parameters on its own; the downstream uses defaults

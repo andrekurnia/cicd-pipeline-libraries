@@ -1,0 +1,87 @@
+# =============================================================================
+# FILE    : 02-languages/python.yml
+# PURPOSE : Python CI pipeline: install -> lint -> test (JUnit + coverage)
+#           -> build wheel/sdist -> publish artifact.
+# USE FOR : Any Python project with pyproject.toml / requirements.txt.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`; rename
+#           `requirements-dev.txt` and the test/lint commands to yours.
+# FEATURES: pip cache via Cache@2 (keyed on requirements-dev.txt), ruff lint,
+#           pytest JUnit XML + coverage XML published in the run summary.
+# =============================================================================
+name: Python CI
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  pythonVersion: '3.12'
+  pipCacheFolder: $(Pipeline.Workspace)/.cache/pip
+
+stages:
+  - stage: Test
+    jobs:
+      - job: lint_test
+        displayName: 'Lint and test'
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Use Python $(pythonVersion)'
+            inputs:
+              versionSpec: $(pythonVersion)
+
+          - task: Cache@2
+            displayName: 'Cache pip downloads'
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements-dev.txt'
+              restoreKeys: 'pip | "$(Agent.OS)"'
+              path: $(pipCacheFolder)
+
+          - bash: |
+              python -m pip install --upgrade pip
+              python -m pip install --cache-dir "$(pipCacheFolder)" -r requirements-dev.txt
+            displayName: 'Install dependencies'
+
+          - bash: ruff check .
+            displayName: 'Lint (ruff)'
+
+          - bash: |
+              python -m pytest \
+                --junitxml=reports/junit.xml \
+                --cov --cov-report=xml:reports/coverage.xml
+            displayName: 'Test (pytest)'
+
+          - task: PublishTestResults@2
+            displayName: 'Publish JUnit results'
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: 'reports/junit.xml'
+              testRunTitle: 'Unit tests'
+
+          - task: PublishCodeCoverageResults@2
+            displayName: 'Publish coverage'
+            condition: always()
+            inputs:
+              summaryFileLocation: '$(System.DefaultWorkingDirectory)/reports/coverage.xml'
+
+  - stage: Build
+    dependsOn: Test
+    jobs:
+      - job: build
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(pythonVersion)
+          - bash: |
+              python -m pip install --upgrade build
+              python -m build
+            displayName: 'Build wheel + sdist'
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: python-package
+            displayName: 'Publish dist/'

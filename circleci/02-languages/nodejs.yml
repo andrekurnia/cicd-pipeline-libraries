@@ -1,0 +1,64 @@
+# =============================================================================
+# FILE    : 02-languages/nodejs.yml
+# PURPOSE : Node.js CI: install -> lint -> test (JUnit) -> build, with npm
+#           cache and `dist/` passed on through the workspace.
+# USE FOR : Any npm project.
+# HOW TO  : copy to `.circleci/config.yml` in your repo.
+# KEY IDEAS:
+#   - `cimg/node:20.11` is CircleCI's official Node image.
+#   - `restore_cache` / `save_cache` keyed by the package-lock.json checksum.
+#   - `store_test_results` reads JUnit XML from `reports/`.
+#   - `persist_to_workspace` makes `dist/` available to later jobs.
+# =============================================================================
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - npm-deps-{{ checksum "package-lock.json" }}
+            - npm-deps-
+
+      - run:
+          name: Install
+          command: npm ci
+
+      - save_cache:
+          key: npm-deps-{{ checksum "package-lock.json" }}
+          paths:
+            - ~/.npm
+            - node_modules
+
+      - run:
+          name: Lint
+          command: npm run lint
+
+      - run:
+          name: Test
+          command: npm test
+
+      - store_test_results:
+          path: reports/
+
+      - run:
+          name: Build
+          command: npm run build
+
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist
+
+      - store_artifacts:
+          path: dist
+          destination: dist
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test

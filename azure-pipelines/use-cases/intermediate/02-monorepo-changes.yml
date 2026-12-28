@@ -1,0 +1,134 @@
+# =============================================================================
+# USE CASE : intermediate/02-monorepo-changes.yml
+# TIER     : INTERMEDIATE - monorepo pipeline that only builds what changed.
+# WHAT     : A `changes` job diffs the commit (or the PR against its target
+#            branch) and sets job output variables; the `shared`, `api` and
+#            `web` jobs then run only when their paths were touched.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; rename services
+#            and the path patterns in the `detect` step.
+# PREREQUISITES: none. To build everything manually, run the pipeline with
+#            `force: true` (Run pipeline -> force).
+# HOW CHANGES ARE COMPUTED:
+#   - Pull requests: git diff against the PR target branch merge-base.
+#   - Branch pushes: git diff against the previous commit.
+#   - First commit / missing history: everything counts as changed.
+#   - `force: true` parameter: everything counts as changed.
+#   - A change in `libs/common/`, `azure-pipelines.yml` or anything under
+#     `.azure/` marks all three services as changed.
+# =============================================================================
+name: Monorepo Change-Based CI
+
+parameters:
+  - name: force
+    displayName: 'Run all services regardless of changed paths'
+    type: boolean
+    default: false
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  nodeVersion: '20.x'
+
+stages:
+  - stage: CI
+    jobs:
+      - job: changes
+        displayName: 'Detect changed paths'
+        steps:
+          - checkout: self
+            fetchDepth: 0
+
+          - bash: |
+              set -euo pipefail
+              if [ "$(force)" = "True" ]; then
+                CHANGED="FORCE"
+              elif [ "$(Build.Reason)" = "PullRequest" ]; then
+                TARGET="$(System.PullRequest.TargetBranch)"
+                TARGET="${TARGET#refs/heads/}"
+                git fetch --no-tags origin "+refs/heads/${TARGET}:refs/remotes/origin/${TARGET}"
+                CHANGED=$(git diff --name-only "origin/${TARGET}...HEAD")
+              elif git rev-parse --verify --quiet HEAD~1 > /dev/null; then
+                CHANGED=$(git diff --name-only HEAD~1 HEAD)
+              else
+                CHANGED="FORCE"
+              fi
+
+              echo "Changed files:"
+              echo "${CHANGED:-<none>}"
+
+              shared=false
+              if [ "${CHANGED}" = "FORCE" ] \
+                 || echo "${CHANGED}" | grep -qE '^(libs/common/|azure-pipelines\.yml|\.azure/)'; then
+                shared=true
+              fi
+
+              api=false
+              if [ "${shared}" = "true" ] || echo "${CHANGED}" | grep -qE '^services/api/'; then
+                api=true
+              fi
+
+              web=false
+              if [ "${shared}" = "true" ] || echo "${CHANGED}" | grep -qE '^services/web/'; then
+                web=true
+              fi
+
+              echo "shared=${shared} api=${api} web=${web}"
+              echo "##vso[task.setvariable variable=shared;isOutput=true]${shared}"
+              echo "##vso[task.setvariable variable=api;isOutput=true]${api}"
+              echo "##vso[task.setvariable variable=web;isOutput=true]${web}"
+            name: detect
+            displayName: 'Compute changed areas'
+
+      - job: shared
+        displayName: 'Build shared library'
+        dependsOn: changes
+        condition: and(succeeded(), eq(dependencies.changes.outputs['detect.shared'], 'True'))
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - bash: |
+              cd libs/common
+              npm ci
+              npm run lint
+              npm test
+            displayName: 'Build + test libs/common'
+
+      - job: api
+        displayName: 'Build API service'
+        dependsOn: changes
+        condition: and(succeeded(), eq(dependencies.changes.outputs['detect.api'], 'True'))
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - bash: |
+              cd services/api
+              npm ci
+              npm test
+              npm run build
+            displayName: 'Build + test services/api'
+
+      - job: web
+        displayName: 'Build web app'
+        dependsOn: changes
+        condition: and(succeeded(), eq(dependencies.changes.outputs['detect.web'], 'True'))
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - bash: |
+              cd services/web
+              npm ci
+              npm run lint
+              npm test
+              npm run build
+            displayName: 'Build + test services/web'

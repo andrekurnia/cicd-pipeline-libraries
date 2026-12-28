@@ -22,6 +22,7 @@ Where credentials live and how they reach your steps safely.
 | `System.AccessToken` | automatic per run | `env: TOKEN: $(System.AccessToken)` | git push / REST API calls within the org |
 
 **Rules the file demonstrates:**
+
 - Secret variables are NOT automatically exposed as environment variables
   (non-secret ones are). Always map them with `env:` inside the step.
 - Never print a secret. Azure masks the literal value in logs, but derived
@@ -33,6 +34,7 @@ Where credentials live and how they reach your steps safely.
   token with your cloud provider (shown commented with `AzureCLI@2`).
 
 **Gotchas:**
+
 - Variable groups can be linked to Azure Key Vault (Library -> + Variable
   group -> Link secrets from an Azure key vault); then secrets are synced
   from the vault instead of typed in the portal.

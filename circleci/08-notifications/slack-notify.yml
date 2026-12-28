@@ -1,0 +1,63 @@
+# =============================================================================
+# FILE    : 08-notifications/slack-notify.yml
+# PURPOSE : Send a Slack message when a workflow succeeds or fails, using
+#           `when: on_success` / `when: on_fail` on workflow jobs.
+# USE FOR : Adding notifications to any existing workflow.
+# HOW TO  : copy to `.circleci/config.yml` in your repo; create the context
+#           `notify` (or a project env var) holding SLACK_WEBHOOK_URL.
+# PREREQUISITES:
+#   - Context `notify` with SLACK_WEBHOOK_URL (Slack incoming webhook URL),
+#     or a project environment variable of the same name.
+# KEY IDEAS:
+#   - A workflow job's `when:` looks at the jobs it `requires:`:
+#     on_success (default) / on_fail / always.
+#   - The failure job needs the same `requires:` as the success job -
+#     it only runs when one of those upstream jobs failed.
+#   - The JSON payload is built with printf so it stays valid; the webhook
+#     URL comes from the environment, never from the YAML.
+# =============================================================================
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:20.11
+    steps:
+      - checkout
+      - run: npm ci
+      - run: npm test
+
+  notify-success:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Slack success
+          command: |
+            TEXT="Pipeline *PASSED* for \`${CIRCLE_SHA1:0:7}\` on \`${CIRCLE_BRANCH}\` - <${CIRCLE_BUILD_URL}|open run>"
+            PAYLOAD=$(printf '{"attachments":[{"color":"#36a64f","text":"%s"}]}' "$TEXT")
+            curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+
+  notify-failure:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Slack failure
+          command: |
+            TEXT="Pipeline *FAILED* for \`${CIRCLE_SHA1:0:7}\` on \`${CIRCLE_BRANCH}\` - <${CIRCLE_BUILD_URL}|open run>"
+            PAYLOAD=$(printf '{"attachments":[{"color":"#cf222e","text":"%s"}]}' "$TEXT")
+            curl -fsS -X POST -H 'Content-Type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
+
+workflows:
+  ci:
+    jobs:
+      - test
+      - notify-success:
+          requires: [test]
+          context: notify
+          when: on_success
+      - notify-failure:
+          requires: [test]
+          context: notify
+          when: on_fail

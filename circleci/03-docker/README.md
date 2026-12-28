@@ -1,4 +1,4 @@
-# CircleCI - 02 Docker
+# CircleCI - 03 Docker
 
 Building and pushing container images.
 
@@ -35,6 +35,7 @@ for newer Docker features like BuildKit).
   `CIRCLE_PULL_REQUEST` is set (URL) in PR builds.
 
 **Gotchas:**
+
 - Filters: `tags: ignore: /.*/` keeps tag pushes from running this workflow
   (add a tags `only:` regex if you want releases on tags).
 - `machine` executors are billed differently than Docker executors

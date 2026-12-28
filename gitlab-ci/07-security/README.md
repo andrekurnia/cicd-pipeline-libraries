@@ -22,6 +22,7 @@ Secrets done right, short-lived tokens, and vulnerability scanning.
 | OIDC `id_tokens` | Minutes, per job | `id_tokens:` block + IdP trust | AWS / GCP / Vault / Azure federation - no stored key |
 
 **Rules the file demonstrates:**
+
 - Never `echo` a secret; test presence with `[ -n "$X" ]` or print `${#X}`.
   Masking only hides the literal value - `echo $SECRET | base64` would leak.
 - **Masked** variables are hidden in logs; **Protected** ones only exist on
@@ -32,6 +33,7 @@ Secrets done right, short-lived tokens, and vulnerability scanning.
   (`aws sts assume-role-with-web-identity`).
 
 **Gotchas:**
+
 - A masked variable must be a single line, at least 8 characters, with a
   restricted character set - otherwise GitLab refuses to save it as masked.
 - File variables: `$FILE_DEPLOY_KEY` is a path, so read the content with
@@ -47,6 +49,7 @@ Secrets done right, short-lived tokens, and vulnerability scanning.
 ## trivy-scan.yml
 
 **Two scans:**
+
 1. `trivy-fs` - scans the source tree in the `security` stage: dependency
    advisories (`vuln`), hardcoded secrets (`secret`), IaC/Dockerfile
    misconfigurations (`misconfig`).
@@ -55,6 +58,7 @@ Secrets done right, short-lived tokens, and vulnerability scanning.
    not need a registry login.
 
 **Output & gate:**
+
 - First trivy call writes JSON (artifact) and exits 1 on HIGH/CRITICAL
   (`--exit-code 1`); the second prints a table to the job log for humans.
   Note the JSON call is first so the artifact exists even when the gate fails.
@@ -64,6 +68,7 @@ Secrets done right, short-lived tokens, and vulnerability scanning.
   the team wants it.
 
 **Gotchas:**
+
 - Trivy's DB downloads on every cache miss; the `.trivycache/` cache key
   keeps most jobs fast. If a job cannot write there, the image is running as
   non-root - set `TRIVY_CACHE_DIR=/tmp/trivy` instead.

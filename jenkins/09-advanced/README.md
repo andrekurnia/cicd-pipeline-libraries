@@ -21,6 +21,7 @@ locking, failure control, and shared libraries.
 **Excludes:** `windows` + `firefox` -> **3 cells** run in parallel.
 
 **How it works:**
+
 - `agent none` at the top: nothing is allocated until cells are created.
 - `agent { label "${PLATFORM}-agent" }` inside `matrix`: each cell goes to an
   agent with that label (you need `linux-agent` and `windows-agent` labels).
@@ -37,6 +38,7 @@ locking, failure control, and shared libraries.
 ## Jenkinsfile.kubernetes-agent
 
 **How it works:**
+
 1. The Kubernetes plugin creates a pod for the build.
 2. `yaml` adds two containers: `maven` and `docker` (simple `sleep infinity`
    keep-alive commands).
@@ -49,6 +51,7 @@ locking, failure control, and shared libraries.
 `kubernetes { }` block and drop every `container('maven') { }` wrapper.
 
 **Troubleshooting tips:**
+
 - Pods stuck in `Pending` -> check namespace quota/RBAC and scheduler events.
 - `mvn: command not found` -> the step did not run inside `container(...)`.
 - Container names in YAML must match the `container('...')` argument.
@@ -100,6 +103,7 @@ browser tests), not to hide real bugs.
 ```groovy
 @Library('company-ci-lib') _
 ```
+
 - The annotation must sit **above** `pipeline {}` and needs a target; `_`
   is the conventional throwaway.
 - The library must be registered in *Manage Jenkins -> System -> Global

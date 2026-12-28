@@ -26,6 +26,7 @@ Parallel test matrices and quality gates.
   Tests tab.
 
 **Gotchas:**
+
 - Matrix variables are plain strings - quote `'18.x'` style values in YAML.
 - Matrix copies count against your parallel jobs: 3 cells = 3 parallel jobs
   while they run.
@@ -37,6 +38,7 @@ Parallel test matrices and quality gates.
 ## sonarqube-quality.yml
 
 **Three tasks from the SonarSource extension:**
+
 1. `SonarQubePrepare@6` - downloads the scanner, generates config from the
    service connection (`sonar-service-connection`) + `extraProperties`.
 2. `SonarQubeAnalyze@6` - runs the scan.
@@ -52,6 +54,7 @@ full history/blame to calculate "new code" metrics correctly.
 for Java / Python.
 
 **Gotchas:**
+
 - `sonarOrganization` is only needed on SonarQube Cloud (SaaS); omit it for
   SonarQube Server.
 - The project key must match the project in SonarQube (`my-group_my-project`

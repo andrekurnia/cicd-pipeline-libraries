@@ -24,6 +24,7 @@ schedules and conditions.
   later stages with `download:` / `DownloadPipelineArtifact@2`.
 
 **Gotchas:**
+
 - `$(var)` is a macro replaced before the script runs; use `$ENV_VAR` inside
   a script only after mapping it via `env:` (required for secrets).
 - `$(Build.SourcesDirectory)` is where the repo is checked out.
@@ -34,6 +35,7 @@ schedules and conditions.
 ## parameters-and-triggers.yml
 
 **Parameters** (picked before the run in the UI / API):
+
 - `type: string` with `values:` -> dropdown.
 - `type: boolean` -> checkbox; in template expressions a boolean renders as
   the literal `True` / `False` (capitalised) - the file compares against
@@ -50,12 +52,14 @@ schedules and conditions.
 | Schedule | `schedules:` | cron in **UTC**, per-branch; `always: false` means only when code changed since the last successful scheduled run |
 
 **Conditions:**
+
 - Stage without `condition:` runs when all `dependsOn` stages succeeded.
 - `failed()` job inside a stage with `dependsOn: deploy` is the
   "cleanup on failure" pattern.
 - `and(...)`, `or(...)`, `not(...)` combine status and value checks.
 
 **Gotchas:**
+
 - `Build.SourceBranch` includes the `refs/heads/` prefix: compare with
   `'refs/heads/main'`, or use the `variables.isMain` runtime variable shown.
 - `condition:` on a stage overrides the default `succeeded()` check - always

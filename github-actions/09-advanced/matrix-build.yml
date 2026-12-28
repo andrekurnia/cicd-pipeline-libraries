@@ -56,7 +56,7 @@ jobs:
       - run: npm ci
       - run: npm test
 
-      - name: Coverage (only the combo that has coverage: true)
+      - name: 'Coverage (only the combo that has coverage: true)'
         if: matrix.coverage == true
         run: npm run test:coverage
 

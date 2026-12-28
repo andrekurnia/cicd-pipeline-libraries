@@ -1,0 +1,88 @@
+# =============================================================================
+# FILE    : 02-languages/go.yml
+# PURPOSE : Go CI pipeline: vet -> test (race + coverage) -> build binary
+#           -> publish artifact.
+# USE FOR : Go services / CLIs that use go modules.
+# HOW TO  : copy to the repo root as `azure-pipelines.yml`; point the build
+#           at your main package (default here: ./cmd/app).
+# FEATURES: GoTool@0 (pinned Go 1.23.1), module cache via Cache@2, race
+#           detector, coverage profile published as an artifact.
+# NOTE    : runs on the ubuntu-latest agent and builds linux/amd64 by
+#           default; set GOOS/GOARCH for other targets (see
+#           use-cases/advanced/02-cross-platform-release.yml).
+# =============================================================================
+name: Go CI
+
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  goVersion: '1.23.1'
+  goModCache: $(Pipeline.Workspace)/.cache/go-mod
+
+stages:
+  - stage: Test
+    jobs:
+      - job: vet_test
+        displayName: 'Vet and test'
+        steps:
+          - task: GoTool@0
+            displayName: 'Use Go $(goVersion)'
+            inputs:
+              version: $(goVersion)
+
+          - task: Cache@2
+            displayName: 'Cache Go modules'
+            inputs:
+              key: 'go | "$(Agent.OS)" | go.sum'
+              restoreKeys: 'go | "$(Agent.OS)"'
+              path: $(goModCache)
+
+          - bash: |
+              go env -w GOMODCACHE="$(goModCache)"
+              go mod download
+              go vet ./...
+            displayName: 'Download modules + vet'
+
+          - bash: go test -race -coverprofile=coverage.out -covermode=atomic ./...
+            displayName: 'Test (race + coverage)'
+
+          - bash: go tool cover -func=coverage.out | tail -1
+            displayName: 'Coverage summary'
+
+          - publish: $(Build.SourcesDirectory)/coverage.out
+            artifact: coverage
+            condition: always()
+            displayName: 'Publish coverage profile'
+
+  - stage: Build
+    dependsOn: Test
+    jobs:
+      - job: build
+        steps:
+          - task: GoTool@0
+            inputs:
+              version: $(goVersion)
+
+          - task: Cache@2
+            displayName: 'Cache Go modules'
+            inputs:
+              key: 'go | "$(Agent.OS)" | go.sum'
+              restoreKeys: 'go | "$(Agent.OS)"'
+              path: $(goModCache)
+
+          - bash: |
+              go env -w GOMODCACHE="$(goModCache)"
+              CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/app ./cmd/app
+            displayName: 'Build binary'
+
+          - publish: $(Build.SourcesDirectory)/dist
+            artifact: go-binary
+            displayName: 'Publish binary'

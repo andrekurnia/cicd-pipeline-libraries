@@ -38,4 +38,4 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Show artifact produced by the reusable workflow
-        run: echo "Reusable workflow built artifact: ${{ needs.ci.outputs.artifact-name }}"
+        run: 'echo "Reusable workflow built artifact: ${{ needs.ci.outputs.artifact-name }}"'

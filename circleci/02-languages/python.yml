@@ -1,0 +1,55 @@
+# =============================================================================
+# FILE    : 02-languages/python.yml
+# PURPOSE : Python CI: pip install -> ruff lint -> pytest (JUnit + coverage).
+# USE FOR : Any Python project with requirements-dev.txt / pyproject.toml.
+# HOW TO  : copy to `.circleci/config.yml` in your repo; rename
+#           requirements-dev.txt and the commands to match your project.
+# KEY IDEAS:
+#   - `cimg/python:3.12.5` is CircleCI's official Python image.
+#   - Cache `~/.cache/pip` keyed by requirements-dev.txt checksum.
+#   - `pytest --junitxml` writes the report `store_test_results` reads.
+# =============================================================================
+version: 2.1
+
+jobs:
+  build-and-test:
+    docker:
+      - image: cimg/python:3.12.5
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - pip-deps-{{ checksum "requirements-dev.txt" }}
+            - pip-deps-
+
+      - run:
+          name: Install
+          command: pip install -r requirements-dev.txt
+
+      - save_cache:
+          key: pip-deps-{{ checksum "requirements-dev.txt" }}
+          paths:
+            - ~/.cache/pip
+
+      - run:
+          name: Lint (ruff)
+          command: ruff check .
+
+      - run:
+          name: Test (pytest)
+          command: |
+            pytest --junitxml=reports/junit.xml \
+              --cov --cov-report=xml:reports/coverage.xml
+
+      - store_test_results:
+          path: reports/
+
+      - store_artifacts:
+          path: reports/
+          destination: reports
+
+workflows:
+  ci:
+    jobs:
+      - build-and-test

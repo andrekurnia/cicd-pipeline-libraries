@@ -6,6 +6,7 @@ Pipelines for mature delivery setups. Builds on the patterns in
 | File | What it does |
 |------|--------------|
 | `01-gitops-release.yml` | Test -> build & push the image to ACR (commit SHA tag) -> a bash step clones the separate GitOps repo, runs `kustomize edit set image` on an overlay and pushes the commit. Staging bumps automatically on `main`; production is a `deployment` job behind the `production` environment so it waits for approval. Argo CD / Flux syncs the cluster. |
+| `02-cross-platform-release.yml` | Tag-only trigger (`v*`) -> a matrix job cross-compiles 4 Go binaries (GOOS/GOARCH) and publishes one artifact per target -> a release job runs `download: current`, writes `checksums.txt` and calls `gh release create --generate-notes` with every binary. |
 
 ## Prerequisites
 

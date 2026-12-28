@@ -19,6 +19,7 @@ or want a clean template to copy into a new repository.
 **What it is:** The smallest pipeline that proves Jenkins can run your job.
 
 **How it flows:**
+
 1. `agent any` - run on any available agent.
 2. One stage `Hello` prints job name, build number and agent name.
 3. `post { always }` prints the final result.
@@ -34,6 +35,7 @@ the first stage when `agent` is set (unless you add
 **What it is:** The typical CI skeleton used by most teams.
 
 **How it flows:**
+
 1. `agent { label 'linux' }` - only runs on agents tagged `linux`.
 2. `options` - 30-minute timeout, keep 20 builds, timestamped logs.
 3. `parameters` - a `BRANCH` string parameter.
@@ -62,10 +64,12 @@ the first stage when `agent` is set (unless you add
 | `password` | Password box | Ephemeral secrets only |
 
 **How to read a parameter in a Jenkinsfile:**
+
 - Inside `steps`/Groovy: `params.VERSION`
 - Inside `sh '...'` (single quotes): `$VERSION` (Jenkins exposes params as env vars)
 
 **Key gotchas:**
+
 - The `parameters` block only applies **after** the first build; run the job
   once with defaults, then reload the page and you will see the inputs.
 - `password` parameters are not a replacement for Jenkins Credentials. Use
@@ -96,6 +100,7 @@ detects branches, pull requests and tags automatically.
 when the variable is null/empty).
 
 **Setup:**
+
 1. Create a **Multibranch Pipeline** item, not a normal Pipeline.
 2. Point it at your repo via GitHub/GitLab Branch Source.
 3. Enable webhook notifications so scans happen immediately on push.

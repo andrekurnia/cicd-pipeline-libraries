@@ -17,6 +17,7 @@ promotion with approvals.
 **Flow:** Stage `Build` (test -> `Docker@2` buildAndPush tagged with
 `$(Build.SourceVersion)`) -> Stage `Deploy` (deployment job, environment
 `staging`):
+
 1. `KubectlInstaller@0` installs a pinned kubectl.
 2. The kubeconfig secret is mapped via `env: KUBE_CONFIG: $(KUBE_CONFIG_STAGING)`
    (secrets are NOT auto-exposed as env vars - the `env:` mapping is required)
@@ -25,6 +26,7 @@ promotion with approvals.
    failure `kubectl rollout undo` and `exit 1`.
 
 **Gotchas:**
+
 - Secret variables must be marked "Keep this value secret" in the pipeline
   UI/Library; `$(secret)` works as a macro, but inside bash you need the env
   mapping shown.
@@ -53,6 +55,7 @@ promotion with approvals.
   auto-redeploy of previous deployments.
 
 **Gotchas:**
+
 - Deployment jobs need an `environment:` - without it Azure treats it as a
   plain job.
 - `Pipeline.Workspace` is where `download: current` puts artifacts

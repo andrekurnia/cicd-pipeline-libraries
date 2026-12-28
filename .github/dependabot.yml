@@ -1,0 +1,12 @@
+version: 2
+
+updates:
+  # Keeps the actions used by .github/workflows/validate.yml up to date.
+  # Actions pinned inside the github-actions/ templates are updated manually
+  # (see the version maintenance notes in CONTRIBUTING.md).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

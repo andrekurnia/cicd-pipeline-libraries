@@ -14,6 +14,7 @@ Parallel test matrices, report collection and quality gates.
 ## parallel-matrix-tests.yml
 
 **How it works:**
+
 - `parallel: matrix:` expands one job into several. The example creates
   4 jobs: `unit` on Node 18, 20, 22 and `integration` on Node 20.
 - Each copy receives the matrix values as environment variables -
@@ -22,6 +23,7 @@ Parallel test matrices, report collection and quality gates.
   in the pipeline view.
 
 **Matrix syntax:**
+
 ```yaml
 parallel:
   matrix:
@@ -32,6 +34,7 @@ parallel:
 ```
 
 **Gotchas:**
+
 - Jobs created by `parallel: matrix` are independent - a failure in one does
   not stop the others.
 - Artifact file names must not collide across copies only if you merge them
@@ -44,6 +47,7 @@ parallel:
 ## sonarqube-quality.yml
 
 **How it works:**
+
 1. `image: sonarsource/sonar-scanner-cli:11` with `entrypoint: [""]` - the
    image's default entrypoint is not a shell, so GitLab needs an empty
    entrypoint to run `script`.
@@ -58,6 +62,7 @@ parallel:
    `sonar.sources`, coverage report paths, etc.
 
 **Gotchas:**
+
 - Without `-Dsonar.qualitygate.wait=true` the scanner exits as soon as the
   analysis is submitted, so the pipeline passes before the gate is evaluated.
 - If the Quality Gate should be advisory at first, set

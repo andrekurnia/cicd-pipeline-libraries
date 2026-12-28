@@ -14,6 +14,7 @@ Schedules and run-time parameters are covered in
 ## tag-release.yml
 
 **Tag filters (separate from branch filters):**
+
 ```yaml
 filters:
   branches:
@@ -21,6 +22,7 @@ filters:
   tags:
     only: /^v\d+\.\d+\.\d+$/
 ```
+
 - Branch and tag filters are evaluated independently. `branches: ignore: /.*/`
   + `tags: only: /regex/` = tag pipelines only.
 - In tag runs: `CIRCLE_TAG` = the tag name, `CIRCLE_BRANCH` is empty. Use
@@ -29,6 +31,7 @@ filters:
   would prevent the dependent job from running on a tag pipeline.
 
 **Release step:**
+
 - `gh` CLI is installed from the pinned official release tarball
   (`gh_2.54.0_linux_amd64.tar.gz`); `gh --version` confirms it.
 - `GH_TOKEN` is set on the step via `environment:` (per-step env var is valid
@@ -36,6 +39,7 @@ filters:
 - `--generate-notes` asks GitHub to auto-build release notes from commits/PRs.
 
 **Gotchas:**
+
 - The workspace passes `app-<tag>.tar.gz` from `build` to `release`;
   `persist_to_workspace` comes BEFORE the dependent job can `attach_workspace`.
 - Re-running a tag pipeline when the release already exists fails with

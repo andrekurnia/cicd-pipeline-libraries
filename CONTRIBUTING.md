@@ -57,7 +57,8 @@ pipeline files AND the documentation around them are updated together.
    `README.md`, and the master `README.md` "Use cases by tier" table.
 7. **If it introduces a concept not yet in the master concept map**: add a
    row to `README.md` at the repo root.
-8. Run the checklist below.
+8. Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md).
+9. Run the checklist below.
 
 ## Adding a new tool folder
 
@@ -92,6 +93,21 @@ plain language over jargon, and a link back to the related pipeline files.
 - [ ] YAML / Groovy is valid (e.g. `circleci config validate`; GitHub Actions
       can be checked with `actionlint`)
 - [ ] No tabs; LF line endings; no emoji
+- [ ] `bash scripts/check-library.sh` passes
+- [ ] `CHANGELOG.md` has an entry (or one already covers the change)
+
+The same checks run automatically in CI (`.github/workflows/validate.yml`)
+on every push to `main` and every pull request.
+
+---
+
+## Version maintenance
+
+- The actions used by `.github/workflows/validate.yml` are updated weekly by
+  Dependabot (`.github/dependabot.yml`) - merge those PRs when they are green.
+- Actions, images and tool versions pinned inside the `github-actions/`,
+  `gitlab-ci/`, `azure-pipelines/`, `circleci/` and `jenkins/` templates are
+  bumped manually in a dedicated PR so the README notes stay in sync.
 
 ---
 

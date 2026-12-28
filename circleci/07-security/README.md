@@ -1,4 +1,4 @@
-# CircleCI - 05 Security
+# CircleCI - 07 Security
 
 Where secrets live in CircleCI and how to use them safely.
 
@@ -20,12 +20,14 @@ Where secrets live in CircleCI and how to use them safely.
 | Contexts | Org Settings -> Contexts (injected with `context:`) | only jobs that name the context | deploy credentials, prod kubeconfig, cloud keys |
 
 **Restricting contexts** (the important part):
+
 - Context -> Security: limit which *groups* can use the context and which
   *projects* may attach it. Combine with `filters: branches: only: [main]`
-  and the `hold` approval job (see `04-deploy/`) so feature branches never
+  and the `hold` approval job (see `05-deploy/`) so feature branches never
   see production secrets.
 
 **Rules the file demonstrates:**
+
 - Check presence with `[ -z "$X" ]` / `${#X}`; never `echo $SECRET`.
   Masking hides only the literal value - `echo $SECRET | base64` would leak.
 - Don't run steps with `set -x` when secrets are in the environment.
@@ -35,6 +37,7 @@ Where secrets live in CircleCI and how to use them safely.
   commented example in the file.
 
 **Gotchas:**
+
 - Referencing a context that does not exist fails the workflow with
   "context not found" - create `ci-secrets` (or rename) before pushing.
 - Project env vars are available to PR builds from forks too (with

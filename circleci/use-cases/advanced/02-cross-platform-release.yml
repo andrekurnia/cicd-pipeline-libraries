@@ -1,0 +1,102 @@
+# =============================================================================
+# USE CASE : advanced/02-cross-platform-release.yml
+# TIER     : ADVANCED - tag-driven, cross-platform release with checksums.
+# WHAT     : Push a tag v1.4.0 -> a workflow matrix cross-compiles Go binaries
+#            for 3 OS x 2 arch -> the release job attaches every binary,
+#            writes checksums.txt and creates a GitHub Release with all assets.
+# REUSE    : copy to `.circleci/config.yml`; replace `<OWNER>/<REPO>` and the
+#            main package (./cmd/app).
+# PREREQUISITES:
+#   - Context `release` with GITHUB_TOKEN (PAT with repo scope, or a
+#     fine-grained token with Contents: read/write on the target repo).
+# KEY IDEAS:
+#   - `filters:` on branches (ignore all) + tags (only semver) make this a
+#     tag-only release workflow; push: git tag v1.4.0 && git push origin v1.4.0
+#   - The build job is parameterised (goos, goarch) and expanded by the
+#     workflow `matrix:` into 6 parallel jobs.
+#   - Each matrix job persists to its OWN dist/<goos>-<goarch> folder, so
+#     parallel workspace uploads never collide.
+#   - `gh release create` is pinned (v2.54.0 tarball) and uses $CIRCLE_TAG.
+# =============================================================================
+version: 2.1
+
+jobs:
+  build:
+    parameters:
+      goos:
+        type: enum
+        enum: [linux, darwin, windows]
+      goarch:
+        type: enum
+        enum: [amd64, arm64]
+    docker:
+      - image: cimg/go:1.23.1
+    steps:
+      - checkout
+      - run:
+          name: Cross-compile << parameters.goos >>/<< parameters.goarch >>
+          command: |
+            set -eu
+            DIR="dist/<< parameters.goos >>-<< parameters.goarch >>"
+            BIN="app-<< parameters.goos >>-<< parameters.goarch >>"
+            if [ "<< parameters.goos >>" = "windows" ]; then
+              BIN="${BIN}.exe"
+            fi
+            mkdir -p "${DIR}"
+            CGO_ENABLED=0 GOOS="<< parameters.goos >>" GOARCH="<< parameters.goarch >>" \
+              go build -trimpath -ldflags="-s -w" -o "${DIR}/${BIN}" ./cmd/app
+            ls -l "${DIR}/${BIN}"
+      - persist_to_workspace:
+          root: .
+          paths:
+            - dist/<< parameters.goos >>-<< parameters.goarch >>
+
+  release:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install gh CLI
+          command: |
+            curl -fsSLo gh.tar.gz "https://github.com/cli/cli/releases/download/v2.54.0/gh_2.54.0_linux_amd64.tar.gz"
+            tar xzf gh.tar.gz
+            sudo mv gh_2.54.0_linux_amd64/bin/gh /usr/local/bin/gh
+            gh --version
+      - run:
+          name: Checksums + GitHub Release
+          command: |
+            set -eu
+            mapfile -t FILES < <(find dist -type f -name 'app-*' | sort)
+            printf '%s\n' "${FILES[@]}"
+            sha256sum "${FILES[@]}" > checksums.txt
+            cat checksums.txt
+            gh release create "$CIRCLE_TAG" "${FILES[@]}" checksums.txt \
+              --repo "<OWNER>/<REPO>" \
+              --title "$CIRCLE_TAG" \
+              --generate-notes
+          environment:
+            GH_TOKEN: ${GITHUB_TOKEN}
+
+workflows:
+  release:
+    jobs:
+      - build:
+          matrix:
+            parameters:
+              goos: [linux, darwin, windows]
+              goarch: [amd64, arm64]
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
+      - release:
+          requires: [build]
+          context: release
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v\d+\.\d+\.\d+$/

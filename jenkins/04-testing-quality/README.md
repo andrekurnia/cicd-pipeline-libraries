@@ -19,6 +19,7 @@ quality gates.
 same time in separate workspaces.
 
 **How the pieces fit:**
+
 - `stash name: 'app'` in Build saves the built output (+ scripts) so other
   workspaces can read it.
 - Each parallel stage calls `unstash 'app'` first. Parallel branches get
@@ -37,11 +38,13 @@ collide; run those sequentially or give each its own isolated service.
 ## Jenkinsfile.coverage-reports
 
 **What appears in Jenkins after a build:**
+
 1. **Tests** trend - from `junit` (parses Surefire XML).
 2. **Coverage** trend and chart - from `jacoco` (needs `target/jacoco.exec`).
 3. **JaCoCo Coverage Report** link in the sidebar - from `publishHTML`.
 
 **Maven goals explained:**
+
 - `mvn test` runs unit tests.
 - `jacoco:report` converts `jacoco.exec` into an HTML report under
   `target/site/jacoco`.
@@ -49,6 +52,7 @@ collide; run those sequentially or give each its own isolated service.
   `jacoco-maven-plugin` with `prepare-agent` in `pom.xml`.
 
 **Notes:**
+
 - `fileExists(...)` before `jacoco` avoids a broken build when tests produced
   no exec file (e.g. compile failure).
 - `publishHTML` reportDir is relative to the workspace.
@@ -66,6 +70,7 @@ collide; run those sequentially or give each its own isolated service.
 -> `waitForQualityGate abortPipeline: true`.
 
 **Two-way setup (easy to miss):**
+
 1. **Jenkins -> SonarQube:** the server named `SonarQube` with URL + token in
    *Manage Jenkins -> System -> SonarQube servers* (the name must match the
    argument of `withSonarQubeEnv`).

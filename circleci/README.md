@@ -32,12 +32,16 @@ language.
 |--------------|----------------|
 | Smallest complete lint/test/build pipeline | `01-basics/config-minimal.yml` |
 | Parameters, conditional jobs, filters, schedules | `01-basics/parameters-and-triggers.yml` |
-| Build and push a Docker image | `02-docker/build-push.yml` |
-| Run tests on several Node versions + Postgres | `03-testing-quality/matrix-tests.yml` |
-| Deploy to Kubernetes with approval gate | `04-deploy/k8s-deploy.yml` |
-| Understand contexts and secrets | `05-security/secrets-and-contexts.yml` |
+| CI for Node.js / Java / Python / Go | `02-languages/nodejs.yml`, `java-maven.yml`, `python.yml`, `go.yml` |
+| Build and push a Docker image | `03-docker/build-push.yml` |
+| Run tests on several Node versions + Postgres | `04-testing-quality/matrix-tests.yml` |
+| Deploy to Kubernetes with approval gate | `05-deploy/k8s-deploy.yml` |
+| Understand contexts and secrets | `07-security/secrets-and-contexts.yml` |
 | Create a GitHub Release on tag push | `06-triggers/tag-release.yml` |
-| Reuse executors and commands | `07-advanced/reusable-config.yml` |
+| Send Slack notifications | `08-notifications/slack-notify.yml` |
+| Reuse executors and commands | `09-advanced/reusable-config.yml` |
+| Only build what changed in a monorepo | `use-cases/intermediate/02-monorepo-changes.yml` |
+| Tag-driven cross-platform release | `use-cases/advanced/02-cross-platform-release.yml` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -50,23 +54,30 @@ circleci/
 ├── 01-basics/                          jobs, workflows, parameters, schedules
 │   ├── config-minimal.yml
 │   └── parameters-and-triggers.yml
-├── 02-docker/                          docker build/push (machine executor)
+├── 02-languages/                       Node.js, Java (Maven), Python, Go
+│   ├── nodejs.yml
+│   ├── java-maven.yml
+│   ├── python.yml
+│   └── go.yml
+├── 03-docker/                          docker build/push (machine executor)
 │   └── build-push.yml
-├── 03-testing-quality/                 matrix + service containers
+├── 04-testing-quality/                 matrix + service containers
 │   └── matrix-tests.yml
-├── 04-deploy/                          k8s deploy + hold approval gate
+├── 05-deploy/                          k8s deploy + hold approval gate
 │   └── k8s-deploy.yml
-├── 05-security/                        contexts, env vars, OIDC notes
-│   └── secrets-and-contexts.yml
 ├── 06-triggers/                        tag-driven release
 │   └── tag-release.yml
-├── 07-advanced/                        executors, commands, orbs
+├── 07-security/                        contexts, env vars, OIDC notes
+│   └── secrets-and-contexts.yml
+├── 08-notifications/                   Slack on success / failure
+│   └── slack-notify.yml
+├── 09-advanced/                        executors, commands, orbs
 │   └── reusable-config.yml
 └── use-cases/                          end-to-end configs by tier
     ├── README.md
-    ├── common/                         01-webapp-cicd.yml
-    ├── intermediate/                   01-microservice-release.yml
-    └── advanced/                       01-gitops-release.yml
+    ├── common/                         01-webapp-cicd.yml, 02-docker-image-ci.yml
+    ├── intermediate/                   01-microservice-release.yml, 02-monorepo-changes.yml
+    └── advanced/                       01-gitops-release.yml, 02-cross-platform-release.yml
 ```
 
 ---
@@ -163,12 +174,16 @@ workflows:                         # ORDER + triggers; jobs not listed never run
 
 | Image / tool | Used by |
 |--------------|---------|
-| `cimg/node:20.11` (and `18.20`, `22.4` in matrix) | `01-basics/`, `03-testing-quality/`, use cases |
-| `cimg/base:current` | deploy / notify / release jobs |
-| `cimg/postgres:16.4` (secondary container) | `03-testing-quality/matrix-tests.yml` |
-| `machine: image: ubuntu-2204:current` | `02-docker/build-push.yml`, use-case image/first jobs |
+| `cimg/node:20.11` (and `18.20`, `22.4` in matrix) | `01-basics/`, `02-languages/nodejs.yml`, `04-testing-quality/`, use cases |
+| `cimg/openjdk:21.0.5` | `02-languages/java-maven.yml` |
+| `cimg/python:3.12.5` | `02-languages/python.yml` |
+| `cimg/go:1.23.1` | `02-languages/go.yml`, `use-cases/advanced/02-cross-platform-release.yml` |
+| `cimg/base:current` | deploy / notify / release / detect jobs |
+| `cimg/postgres:16.4` (secondary container) | `04-testing-quality/matrix-tests.yml` |
+| `machine: image: ubuntu-2204:current` | `03-docker/build-push.yml`, `use-cases/common/02-docker-image-ci.yml`, use-case image/first jobs |
 | `mcr.microsoft.com/playwright:v1.47.0-jammy` | `01-basics/parameters-and-triggers.yml` (e2e example) |
-| `kubectl` v1.30.4, `kustomize` v5.4.3, `gh` v2.54.0 | deploy / gitops / tag-release jobs (installed pinned) |
+| `aquasec/trivy:0.55.0` (docker run) | `use-cases/common/02-docker-image-ci.yml` |
+| `kubectl` v1.30.4, `kustomize` v5.4.3, `gh` v2.54.0 | deploy / gitops / tag-release / cross-platform jobs (installed pinned) |
 
 ---
 
@@ -181,9 +196,9 @@ workflows:                         # ORDER + triggers; jobs not listed never run
   executor (`ubuntu-2204:current`). `cimg/*` images are CircleCI's current
   official images.
 - Secrets are never embedded: files read env vars from contexts/project
-  settings, and the context names (`deploy-staging`, `kube-staging`,
-  `kube-production`, `notify`, `gitops`, `ci-secrets`) are placeholders to
-  create in the org.
+  settings, and the context names (`deploy-staging`, `registry`, `release`,
+  `kube-staging`, `kube-production`, `notify`, `gitops`, `ci-secrets`) are
+  placeholders to create in the org.
 - Context-defined variables like `NAMESPACE`, `K8S_DEPLOYMENT`, `IMAGE_NAME`
   must exist in the relevant context - listed in each file header.
 - Shell commands (`npm test`, `./scripts/deploy.sh`, artifact paths `dist/`,
@@ -201,4 +216,4 @@ workflows:                         # ORDER + triggers; jobs not listed never run
 - Start with `01-basics/config-minimal.yml`, then grow with the building
   blocks from the other folders.
 - When several projects share jobs, promote `commands:`/`executors:` into a
-  private orb (see `07-advanced/README.md`).
+  private orb (see `09-advanced/README.md`).

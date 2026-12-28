@@ -26,6 +26,7 @@ filters and schedules.
   to later jobs. Note: the workspace is per pipeline, not a permanent artifact.
 
 **Gotchas:**
+
 - Cache is immutable once written for a key - a changed lockfile makes a new key.
 - Workspaces are cleaned after the workflow ends; artifacts (`store_artifacts`)
   are kept for the project's retention period.
@@ -37,6 +38,7 @@ filters and schedules.
 ## parameters-and-triggers.yml
 
 **Pipeline parameters:**
+
 - Declared at the top level of the config, types `string`, `boolean`, `enum`
   (dropdown), `integer`.
 - Used with `<< pipeline.parameters.name >>` - CircleCI's `<< >>` syntax,
@@ -46,6 +48,7 @@ filters and schedules.
   style logic is also available).
 
 **Job-level controls:**
+
 - `when:` with a logic statement (example: `<< pipeline.parameters.run_e2e >>`)
   decides whether the job is added to the workflow.
 - `when: always | on_success | on_fail` (strings) are status controls for
@@ -55,12 +58,14 @@ filters and schedules.
 - `requires:` is the dependency graph; add `requires: [test]` to chain.
 
 **Schedules:**
+
 - Config-defined: `triggers: - schedule: cron: "0 19 * * 0-4"` under a
   workflow (evaluated in UTC; 19:00 UTC = 02:00 WIB next day).
 - Older approach: project *Triggers* page or API v2 scheduled pipelines with
   "Schedule" trigger. Both produce a normal workflow run.
 
 **Gotchas:**
+
 - Filters on a job with `requires` still apply to that job's own triggers.
 - A branch like `main` that also matches a tag regex needs both filters set;
   remember tags use `filters: tags:` not `branches:`.

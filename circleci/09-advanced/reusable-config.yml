@@ -1,5 +1,5 @@
 # =============================================================================
-# FILE    : 07-advanced/reusable-config.yml
+# FILE    : 09-advanced/reusable-config.yml
 # PURPOSE : Stop repeating yourself in CircleCI: reusable `executors:` and
 #           `commands:`, each with their own `parameters:`.
 # USE FOR : Any repo with several similar jobs, or an org sharing config

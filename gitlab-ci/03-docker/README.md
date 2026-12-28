@@ -14,6 +14,7 @@ Container builds and container-backed integration tests.
 ## build-push-registry.yml
 
 **How the pieces fit:**
+
 - `image: docker:27` = the job container (has the `docker` CLI).
 - `services: [docker:27-dind]` = a Docker daemon sidecar on the same network.
 - `DOCKER_TLS_CERTDIR: "/certs"` = both sides get TLS certs under `/certs`,
@@ -35,6 +36,7 @@ Container builds and container-backed integration tests.
 | `latest` | default branch only | `registry.gitlab.com/acme/app:latest` |
 
 **Gotchas:**
+
 - MR pipelines build with `docker build` only (no login, no push).
 - `--cache-from` reuses layers from the previous `latest` image; it still
   pulls `latest` first (`|| true` when it does not exist yet).
@@ -49,6 +51,7 @@ Container builds and container-backed integration tests.
 ## services-integration-test.yml
 
 **How the pieces fit:**
+
 - `services:` with `name:` + `alias:` starts a container and gives it a DNS
   name on the job network (`postgres`, `redis`).
 - The official `postgres` image reads `POSTGRES_DB`, `POSTGRES_USER`,
@@ -59,6 +62,7 @@ Container builds and container-backed integration tests.
   but not for the database inside to accept connections.
 
 **Gotchas:**
+
 - Service hostnames are NOT `localhost` unless you set
   `hostname:` on the service or use the alias - always use the alias.
 - Do not put real secrets in job `variables:` in the YAML; use CI/CD settings

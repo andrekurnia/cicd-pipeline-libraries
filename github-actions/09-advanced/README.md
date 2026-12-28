@@ -16,6 +16,7 @@
 central repo (or `.github/workflows/` of the same repo) and call it.
 
 **Library side (`workflow_call`):**
+
 - `inputs:` with `type:` (`string`, `boolean`, `number`) and `default:`.
 - `secrets:` declared with `required: false/true` (they are NOT inherited
   automatically).
@@ -24,6 +25,7 @@ central repo (or `.github/workflows/` of the same repo) and call it.
   `workflow_dispatch`).
 
 **Caller side:**
+
 ```yaml
 jobs:
   ci:
@@ -35,6 +37,7 @@ jobs:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     # or: secrets: inherit
 ```
+
 - A calling job has **no** `runs-on`, `steps` or `strategy` - only
   `uses`, `with`, `secrets`, `needs`, `if`, `permissions`.
 - Max nesting depth: 4 levels of workflows.
@@ -59,6 +62,7 @@ Result of the example: `ubuntu + node 20 (coverage=true)`, `ubuntu + node 22`,
 `windows + node 20`.
 
 **Other useful matrix controls:**
+
 - `fail-fast: false` - keep siblings running.
 - `max-parallel: N` - limit concurrent jobs.
 - `continue-on-error: true` on a step/job - do not fail the run.

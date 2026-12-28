@@ -1,6 +1,7 @@
 # GitHub Actions - 08 Notifications
 
 GitHub Actions has no `post` block. The equivalents are:
+
 - `if: always()` / `if: failure()` / `if: success()` on **steps** and **jobs**
 - `$GITHUB_STEP_SUMMARY` - Markdown shown on the workflow run page
 - a separate job with `needs:` + `if: always()` for external notifications
@@ -16,12 +17,14 @@ GitHub Actions has no `post` block. The equivalents are:
 ## slack-and-summary.yml
 
 **Flow:**
+
 ```
 ci      : install -> test -> build -> always: write $GITHUB_STEP_SUMMARY
 notify  : needs: ci, if: always() -> curl Slack Incoming Webhook with needs.ci.result
 ```
 
 **How the result is passed around:**
+
 - A job with `needs: ci` is skipped if `ci` fails - unless it has
   `if: always()`.
 - `${{ needs.ci.result }}` = `success`, `failure`, `cancelled` or `skipped`.

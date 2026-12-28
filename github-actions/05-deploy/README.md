@@ -26,6 +26,7 @@
 - `if: failure()` step runs `kubectl rollout undo` automatically.
 
 **Commands to prepare the secret:**
+
 ```bash
 base64 -w0 ~/.kube/config     # paste output into secret KUBE_CONFIG
 ```
@@ -57,6 +58,7 @@ that AWS IAM exchanges for temporary credentials for `AWS_ROLE_ARN`. Nothing
 to rotate, nothing to leak.
 
 **Two halves of the setup:**
+
 1. **AWS side:** IAM Identity Provider for
    `token.actions.githubusercontent.com` + an IAM role whose trust policy
    restricts `sub` to `repo:<owner>/<repo>:ref:refs/heads/main` (or an

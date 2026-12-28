@@ -18,6 +18,7 @@ are triggered, then variables and manual runs.
 **What you get:** a working Node.js pipeline in 70 lines.
 
 **Walkthrough:**
+
 - `stages: [lint, test, build]` - jobs in earlier stages finish before later
   stages start. Jobs in the SAME stage run in parallel (runner permitting).
 - `default:` - `image`, `before_script` and `retry` applied to all jobs.
@@ -34,6 +35,7 @@ are triggered, then variables and manual runs.
   on default branch and tags.
 
 **Gotchas:**
+
 - `npm ci` deletes `node_modules/` and reinstalls from the lockfile - that is
   why the cache is on `.npm/` (the download cache), not just `node_modules/`.
 - `artifacts: when: always` keeps reports even when the test job fails - you
@@ -69,6 +71,7 @@ the branch pipeline and keeps only the MR one.
 | `when: never` | never add this job |
 
 **Gotchas:**
+
 - `rules:` replaces the old `only/except` - do not mix them in one file.
 - First matching rule wins; a rule with both `if` and `changes` needs BOTH.
 - `changes:` is always true on tag pipelines and for new branches without a
@@ -84,6 +87,7 @@ the branch pipeline and keeps only the MR one.
 deploy job that reads `TARGET_ENV` and `DRY_RUN` from run-time variables.
 
 **Variable types:**
+
 - **Predefined** (`$CI_COMMIT_SHORT_SHA`, `$CI_DEFAULT_BRANCH`, ...) - set by
   GitLab, read-only.
 - **Project/Group variables** - *Settings -> CI/CD -> Variables*; mark as
@@ -97,6 +101,7 @@ deploy job that reads `TARGET_ENV` and `DRY_RUN` from run-time variables.
 in `script`, `image`, `rules` etc. - useful when you want a dropdown in the UI.
 
 **Gotchas:**
+
 - Variables containing `$` may be expanded by GitLab if they are in a YAML
   `variables:` block; quote `$$` to keep a literal dollar sign.
 - Masked variables must be a single line, >= 8 chars, and use a limited

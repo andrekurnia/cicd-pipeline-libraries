@@ -1,5 +1,5 @@
 # =============================================================================
-# FILE    : 03-testing-quality/matrix-tests.yml
+# FILE    : 04-testing-quality/matrix-tests.yml
 # PURPOSE : Test across several Node versions with workflow `matrix`, and
 #           run integration tests against a Postgres service container.
 # USE FOR : Libraries / apps that must pass on several runtimes or need a DB.

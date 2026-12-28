@@ -32,6 +32,7 @@ blocks, so `sendSlackResult(...)` is defined **outside** the `pipeline { }` bloc
 methods are allowed; call them from a `script { }` block.
 
 **Setup checklist:**
+
 1. Install *Slack Notification* plugin.
 2. *Manage Jenkins -> System -> Slack*: set workspace, default channel, and
    the bot token credential.
@@ -83,6 +84,7 @@ Reference table (all conditions in one file, each one echoes its name):
 | `cleanup` | Always, **after all other** post blocks | `cleanWs()` |
 
 **Ordering rules of thumb:**
+
 - `cleanup` is guaranteed to be last.
 - `always` runs in addition to whichever result-specific block matches.
 - `changed`, `fixed`, `regression` compare this build to the previous build

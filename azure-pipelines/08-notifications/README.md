@@ -23,6 +23,7 @@ Slack notification after a run, in both directions (success / failure).
   `$(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)`.
 
 **Gotchas:**
+
 - Without `condition: always()` the notify job would be skipped when `test`
   fails - which is exactly when you want the message.
 - To notify only on failure, change the condition to `failed()` and drop the

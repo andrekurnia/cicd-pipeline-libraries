@@ -40,11 +40,13 @@ downloaded artifacts. Caching the download location (`.npm/`, `PIP_CACHE_DIR`,
 ## File-by-file notes
 
 ### nodejs.yml
+
 - `jest-junit` is assumed as a dev dependency; the env vars
   `JEST_JUNIT_OUTPUT_DIR/NAME` tell the reporter where to write.
 - `coverage:` regex parses the istanbul "All files" line from the log.
 
 ### java-maven.yml
+
 - `MAVEN_OPTS` moves the local repo inside the project dir so it can be cached.
 - `mvn-test` uses surefire's XML directly - no extra plugin needed.
 - `mvn-deploy` is optional and runs only on tags; it writes a minimal
@@ -52,6 +54,7 @@ downloaded artifacts. Caching the download location (`.npm/`, `PIP_CACHE_DIR`,
   documented way to publish Maven packages with the job token).
 
 ### python.yml
+
 - Lint (`ruff`) is `allow_failure: true` so style issues do not block merges
   until the team is ready - remove that line to make it blocking.
 - Coverage is uploaded as **Cobertura** for the MR diff view
@@ -59,6 +62,7 @@ downloaded artifacts. Caching the download location (`.npm/`, `PIP_CACHE_DIR`,
 - `python -m build` produces sdist + wheel in `dist/`.
 
 ### go.yml
+
 - `GOMODCACHE` and `GOCACHE` point inside the project dir so the cache works.
 - `gocover-cobertura` converts Go's coverage profile to Cobertura (GitLab
   cannot read `coverage.out` directly).

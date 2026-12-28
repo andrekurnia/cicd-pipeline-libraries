@@ -1,5 +1,5 @@
 # =============================================================================
-# FILE    : 02-docker/build-push.yml
+# FILE    : 03-docker/build-push.yml
 # PURPOSE : Build a Docker image and push it to a registry with immutable tags.
 # USE FOR : Any project that ships as a container image.
 # HOW TO  : copy to `.circleci/config.yml` in your repo.
