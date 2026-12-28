@@ -23,8 +23,8 @@ filters:
     only: /^v\d+\.\d+\.\d+$/
 ```
 
-- Branch and tag filters are evaluated independently. `branches: ignore: /.*/`
-  + `tags: only: /regex/` = tag pipelines only.
+- Branch and tag filters are evaluated independently: `branches: ignore: /.*/`
+  combined with `tags: only: /regex/` = tag pipelines only.
 - In tag runs: `CIRCLE_TAG` = the tag name, `CIRCLE_BRANCH` is empty. Use
   `CIRCLE_TAG` in artifact names and `gh release create "$CIRCLE_TAG"`.
 - Both jobs repeat the same filters - a required job without matching filters
