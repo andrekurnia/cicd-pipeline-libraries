@@ -115,4 +115,3 @@ ADVANCED
   `$BASH_ENV` (the multi-arch digest is passed that way).
 - Signing keys live base64-encoded in the context (single-line safe);
   decode them for the signing step only and delete them afterwards.
-

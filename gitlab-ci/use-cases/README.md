@@ -100,4 +100,3 @@ ADVANCED
 - Multi-arch `docker buildx` jobs need a privileged runner with DinD
   (`docker:27-dind`); cosign keys stored as File variables arrive as a path
   in the variable, not the key content.
-
