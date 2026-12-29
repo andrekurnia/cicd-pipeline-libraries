@@ -6,6 +6,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Three new use-case scenarios for all five tools** (9 per tool, 3 per tier):
+  - `common/03-scheduled-e2e` - cron-triggered nightly E2E regression with a
+    Postgres service container, always-uploaded reports and a Slack alert on
+    failure (Jenkins: `Jenkinsfile.common-scheduled-e2e`).
+  - `intermediate/03-terraform-plan-apply` - Terraform fmt/init/validate/plan
+    on every change, saved plan artifact, and an approval gate (environment
+    reviewers / manual job / `input` step) before `apply tfplan`.
+  - `advanced/03-supply-chain-release` - multi-arch (amd64 + arm64) image
+    release addressed by digest: Trivy scan, Syft SPDX SBOM, cosign sign +
+    SBOM attestation and consumer-side `cosign verify`.
+- Master `README.md` use-case table and concept map rows for IaC
+  plan/apply and SBOM + image signing; tool, tier and use-case READMEs
+  updated to index the new files.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

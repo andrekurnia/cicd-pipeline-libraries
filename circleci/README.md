@@ -41,7 +41,10 @@ language.
 | Send Slack notifications | `08-notifications/slack-notify.yml` |
 | Reuse executors and commands | `09-advanced/reusable-config.yml` |
 | Only build what changed in a monorepo | `use-cases/intermediate/02-monorepo-changes.yml` |
+| Terraform plan/apply with an approval gate | `use-cases/intermediate/03-terraform-plan-apply.yml` |
+| Nightly scheduled regression run | `use-cases/common/03-scheduled-e2e.yml` |
 | Tag-driven cross-platform release | `use-cases/advanced/02-cross-platform-release.yml` |
+| Supply-chain hardened image release (SBOM + signature) | `use-cases/advanced/03-supply-chain-release.yml` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -75,9 +78,12 @@ circleci/
 │   └── reusable-config.yml
 └── use-cases/                          end-to-end configs by tier
     ├── README.md
-    ├── common/                         01-webapp-cicd.yml, 02-docker-image-ci.yml
-    ├── intermediate/                   01-microservice-release.yml, 02-monorepo-changes.yml
-    └── advanced/                       01-gitops-release.yml, 02-cross-platform-release.yml
+    ├── common/                         01-webapp-cicd.yml, 02-docker-image-ci.yml,
+    │                                   03-scheduled-e2e.yml
+    ├── intermediate/                   01-microservice-release.yml, 02-monorepo-changes.yml,
+    │                                   03-terraform-plan-apply.yml
+    └── advanced/                       01-gitops-release.yml, 02-cross-platform-release.yml,
+                                        03-supply-chain-release.yml
 ```
 
 ---
@@ -182,7 +188,9 @@ workflows:                         # ORDER + triggers; jobs not listed never run
 | `cimg/postgres:16.4` (secondary container) | `04-testing-quality/matrix-tests.yml` |
 | `machine: image: ubuntu-2204:current` | `03-docker/build-push.yml`, `use-cases/common/02-docker-image-ci.yml`, use-case image/first jobs |
 | `mcr.microsoft.com/playwright:v1.47.0-jammy` | `01-basics/parameters-and-triggers.yml` (e2e example) |
-| `aquasec/trivy:0.55.0` (docker run) | `use-cases/common/02-docker-image-ci.yml` |
+| `aquasec/trivy:0.55.0` (docker run) | `use-cases/common/02-docker-image-ci.yml`, `use-cases/advanced/03-supply-chain-release.yml` |
+| `anchore/syft:v1.10.0` (docker run) | `use-cases/advanced/03-supply-chain-release.yml` |
+| Terraform 1.9.8, `cosign` v2.4.1 (pinned binaries installed in the job) | `use-cases/intermediate/03-terraform-plan-apply.yml`, `use-cases/advanced/03-supply-chain-release.yml` |
 | `kubectl` v1.30.4, `kustomize` v5.4.3, `gh` v2.54.0 | deploy / gitops / tag-release / cross-platform jobs (installed pinned) |
 
 ---
@@ -197,8 +205,8 @@ workflows:                         # ORDER + triggers; jobs not listed never run
   official images.
 - Secrets are never embedded: files read env vars from contexts/project
   settings, and the context names (`deploy-staging`, `registry`, `release`,
-  `kube-staging`, `kube-production`, `notify`, `gitops`, `ci-secrets`) are
-  placeholders to create in the org.
+  `kube-staging`, `kube-production`, `notify`, `gitops`, `terraform`,
+  `ci-secrets`) are placeholders to create in the org.
 - Context-defined variables like `NAMESPACE`, `K8S_DEPLOYMENT`, `IMAGE_NAME`
   must exist in the relevant context - listed in each file header.
 - Shell commands (`npm test`, `./scripts/deploy.sh`, artifact paths `dist/`,

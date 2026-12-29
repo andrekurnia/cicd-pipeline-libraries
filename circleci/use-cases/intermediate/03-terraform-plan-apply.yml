@@ -1,0 +1,110 @@
+# =============================================================================
+# USE CASE : intermediate/03-terraform-plan-apply.yml
+# TIER     : INTERMEDIATE - infrastructure as code with a manual gate.
+# WHAT     : Every branch -> terraform fmt/init/validate/plan, persist the
+#            plan (and .terraform) to the workspace, store plan.txt as an
+#            artifact. On main only: `hold` approval job -> `apply` job
+#            that runs the saved plan file.
+# REUSE    : copy to `.circleci/config.yml`; point the working_directory
+#            entries at your Terraform root module.
+# PREREQUISITES:
+#   - Context `terraform` with AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+#     AWS_REGION, TF_STATE_BUCKET, TF_STATE_KEY, TF_LOCK_TABLE.
+#     Prefer OIDC in production - see 07-security/.
+# KEY IDEAS:
+#   - The plan is computed once and applied byte-for-byte (`apply tfplan`),
+#     so the approver releases exactly the plan that was reviewed.
+#   - `hold` is a `type: approval` job - it pauses the workflow until
+#     someone with access clicks Approve. `apply` requires `hold` and is
+#     filtered to main, so feature branches only ever plan.
+#   - `.terraform/` (downloaded providers + backend config) is persisted
+#     with the plan so the apply job does not need to re-init.
+# =============================================================================
+version: 2.1
+
+commands:
+  install-terraform:
+    steps:
+      - run:
+          name: Install Terraform 1.9.8
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -yqq unzip
+            curl -fsSLo /tmp/terraform.zip https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip
+            sudo unzip -o -q /tmp/terraform.zip -d /usr/local/bin
+            terraform version
+
+jobs:
+  plan:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - install-terraform
+      - run:
+          name: Terraform fmt, init, validate, plan
+          working_directory: infra/envs/prod
+          command: |
+            set -euo pipefail
+            terraform fmt -check -recursive
+            terraform init \
+              -backend-config="bucket=$TF_STATE_BUCKET" \
+              -backend-config="key=$TF_STATE_KEY" \
+              -backend-config="region=$AWS_REGION" \
+              -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+              -backend-config="encrypt=true"
+            terraform validate
+            terraform plan -lock-timeout=60s -out=tfplan
+            terraform show -no-color tfplan > plan.txt
+      - store_artifacts:
+          path: infra/envs/prod/plan.txt
+          destination: terraform-plan
+      - persist_to_workspace:
+          root: infra/envs/prod
+          paths:
+            - .terraform
+            - tfplan
+
+  apply:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - install-terraform
+      - attach_workspace:
+          at: /tmp/workspace
+      - run:
+          name: Apply the saved plan
+          working_directory: infra/envs/prod
+          command: |
+            set -euo pipefail
+            cp -r /tmp/workspace/.terraform .terraform
+            cp /tmp/workspace/tfplan tfplan
+            terraform apply -lock-timeout=60s tfplan
+
+workflows:
+  terraform:
+    jobs:
+      - plan:
+          context: terraform
+          filters:
+            branches:
+              only: /.*/
+            tags:
+              ignore: /.*/
+      - hold:
+          type: approval
+          requires: [plan]
+          filters:
+            branches:
+              only: main
+            tags:
+              ignore: /.*/
+      - apply:
+          context: terraform
+          requires: [hold]
+          filters:
+            branches:
+              only: main
+            tags:
+              ignore: /.*/

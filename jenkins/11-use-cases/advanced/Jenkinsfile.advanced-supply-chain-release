@@ -1,0 +1,155 @@
+// =============================================================================
+// FILE:    use-cases/advanced/Jenkinsfile.advanced-supply-chain-release
+// TIER:    ADVANCED - supply-chain hardened container release.
+// USE CASE: Push a v* tag -> build a multi-arch (amd64 + arm64) image with
+//           buildx and push it -> Trivy scan -> Syft SPDX SBOM -> cosign
+//           sign + attach the SBOM as an attestation + verify -> archive
+//           the SBOM, build metadata and digest as build evidence.
+// REUSE:   Use in a MULTIBRANCH Pipeline job that discovers tags. Replace
+//           IMAGE_REPO and the credential IDs.
+// PLUGINS: Pipeline Aggregate, Credentials Binding, Workspace Cleanup.
+// PREREQUISITES:
+//   - Agent with Docker 24+ (buildx plugin), internet access and curl.
+//   - Username/password credential "ghcr-credentials" (user + PAT with
+//     write:packages).
+//   - Secret file credentials "cosign-private-key" and
+//     "cosign-public-key" (from `cosign generate-key-pair`) plus secret
+//     text "cosign-password".
+//   - Prefer keyless (OIDC) signing in production - see 07-security/.
+// KEY IDEAS:
+//   - The guard stage fails any non-tag build, so branches never publish.
+//   - Everything after the build is addressed by digest
+//     (image@sha256:...), so scan, SBOM and signature cover the exact
+//     artifact that was built.
+//   - cosign runs on the agent (binary downloaded once); keys come from
+//     Jenkins credentials and are never stored in the workspace.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    environment {
+        IMAGE_REPO     = 'ghcr.io/my-org/my-app'        // CHANGE ME
+        REGISTRY       = 'ghcr.io'
+        TRIVY_IMAGE    = 'aquasec/trivy:0.55.0'
+        SYFT_IMAGE     = 'anchore/syft:v1.10.0'
+        COSIGN_VERSION = 'v2.4.1'
+    }
+
+    stages {
+        stage('Guard Tag') {
+            when { not { buildingTag() } }
+            steps {
+                error 'This pipeline only publishes v* tag builds. Configure the multibranch job to discover tags.'
+            }
+        }
+
+        stage('Login Registry') {
+            when { buildingTag() }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'ghcr-credentials', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_PASSWORD')]) {
+                    sh 'echo "$REGISTRY_PASSWORD" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin'
+                }
+            }
+        }
+
+        stage('Build and Push Multi-Arch') {
+            when { buildingTag() }
+            steps {
+                sh '''
+                    set -e
+                    docker run --privileged --rm tonistiigi/binfmt --install arm64
+                    docker buildx create --name multi --use --driver docker-container --bootstrap || docker buildx use multi
+                    docker buildx build \
+                        --platform linux/amd64,linux/arm64 \
+                        --push \
+                        --tag "$IMAGE_REPO:$TAG_NAME" \
+                        --metadata-file build-meta.json \
+                        .
+                    DIGEST="$(sed -n 's/.*"containerimage.digest": *"\"\\([^\"]*\\)\"".*/\\1/p' build-meta.json)"
+                    test -n "$DIGEST" || { echo "digest not found in build-meta.json"; exit 1; }
+                    echo "$DIGEST" > image.digest
+                    echo "Pushed $IMAGE_REPO@$DIGEST"
+                '''
+            }
+        }
+
+        stage('Scan Image') {
+            when { buildingTag() }
+            steps {
+                sh '''
+                    set -e
+                    DIGEST="$(cat image.digest)"
+                    docker run --rm \
+                        -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+                        "$TRIVY_IMAGE" image \
+                        --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+                        "$IMAGE_REPO@$DIGEST"
+                '''
+            }
+        }
+
+        stage('Generate SBOM') {
+            when { buildingTag() }
+            steps {
+                sh '''
+                    set -e
+                    DIGEST="$(cat image.digest)"
+                    docker run --rm \
+                        -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+                        -v "$WORKSPACE:/work" \
+                        "$SYFT_IMAGE" "$IMAGE_REPO@$DIGEST" \
+                        -o "spdx-json=/work/sbom.spdx.json"
+                    ls -l sbom.spdx.json
+                '''
+            }
+        }
+
+        stage('Sign, Attest, Verify') {
+            when { buildingTag() }
+            steps {
+                sh '''
+                    set -e
+                    if [ ! -x ./cosign ]; then
+                        curl -fsSLo cosign "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
+                        chmod +x cosign
+                    fi
+                    ./cosign version
+                '''
+                withCredentials([
+                    file(credentialsId: 'cosign-private-key', variable: 'COSIGN_KEY'),
+                    file(credentialsId: 'cosign-public-key', variable: 'COSIGN_PUB'),
+                    string(credentialsId: 'cosign-password', variable: 'COSIGN_PASSWORD')
+                ]) {
+                    sh '''
+                        set -e
+                        DIGEST="$(cat image.digest)"
+                        REF="$IMAGE_REPO@$DIGEST"
+                        ./cosign sign --yes --key "$COSIGN_KEY" "$REF"
+                        ./cosign attest --yes --key "$COSIGN_KEY" --predicate sbom.spdx.json --type spdxjson "$REF"
+                        ./cosign verify --key "$COSIGN_PUB" "$REF"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                currentBuild.description = "Signed multi-arch image ${env.TAG_NAME}"
+            }
+        }
+        failure { echo "Supply-chain release failed for tag ${env.TAG_NAME ?: 'unknown'}." }
+        always {
+            archiveArtifacts artifacts: 'sbom.spdx.json, build-meta.json, image.digest', allowEmptyArchive: true, fingerprint: true
+            cleanWs()
+        }
+    }
+}

@@ -56,6 +56,9 @@ a README explaining each file in plain language.
 | Only one deploy/migration at a time | `09-advanced/Jenkinsfile.lockable-resource` |
 | Retry flaky steps / tolerate failures | `09-advanced/Jenkinsfile.retry-timeout-catch-error` |
 | Reuse logic across repos (shared library) | `09-advanced/Jenkinsfile.using-shared-library` + `10-shared-library/` |
+| Terraform plan/apply with an approval gate | `11-use-cases/intermediate/Jenkinsfile.intermediate-terraform-plan-apply` |
+| Nightly scheduled regression run | `11-use-cases/common/Jenkinsfile.common-scheduled-e2e` |
+| Supply-chain hardened image release (SBOM + signature) | `11-use-cases/advanced/Jenkinsfile.advanced-supply-chain-release` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `11-use-cases/` (start with its README) |
 
 ---
@@ -115,10 +118,13 @@ jenkins/
     ├── README.md
     ├── common/                       Jenkinsfile.common-webapp-cicd
     │                                 Jenkinsfile.common-docker-image-ci
+    │                                 Jenkinsfile.common-scheduled-e2e
     ├── intermediate/                 Jenkinsfile.intermediate-microservice-release
     │                                 Jenkinsfile.intermediate-monorepo-changes
+    │                                 Jenkinsfile.intermediate-terraform-plan-apply
     └── advanced/                     Jenkinsfile.advanced-gitops-release
                                       Jenkinsfile.advanced-crossplatform-release
+                                      Jenkinsfile.advanced-supply-chain-release
 ```
 
 Each numbered folder has its own `README.md` with a per-file explanation.

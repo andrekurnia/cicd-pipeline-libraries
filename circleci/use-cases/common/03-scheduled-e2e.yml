@@ -1,0 +1,92 @@
+# =============================================================================
+# USE CASE : common/03-scheduled-e2e.yml
+# TIER     : COMMON - scheduled regression run (not a PR gate).
+# WHAT     : Nightly cron workflow: install deps -> Postgres service
+#            container -> migrate + seed -> E2E suite -> store JUnit test
+#            results + report artifacts -> Slack alert when the run fails.
+# REUSE    : copy to `.circleci/config.yml`; replace the db:* / test:e2e npm
+#            scripts with your real commands.
+# PREREQUISITES:
+#   - Context `notify` with SLACK_WEBHOOK_URL (optional - the notify job
+#     skips cleanly when it is empty).
+# KEY IDEAS:
+#   - The cron trigger lives in `workflows.triggers.schedule` (02:00 UTC on
+#     main). Re-run on demand from the CircleCI UI or the trigger-pipeline API.
+#   - Postgres is a second image in the docker executor; it is reachable on
+#     localhost:5432 and `dockerize` waits for the port before tests start.
+#   - `when: always` on the store_* steps keeps reports even when the suite
+#     fails; `when: on_fail` runs the notify job only after a failure.
+# =============================================================================
+version: 2.1
+
+jobs:
+  e2e:
+    docker:
+      - image: cimg/node:20.11
+      - image: cimg/postgres:16.4
+        environment:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app_test
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: postgres://app:app@localhost:5432/app_test
+    steps:
+      - checkout
+
+      - run:
+          name: Wait for Postgres
+          command: dockerize -wait tcp://localhost:5432 -timeout 60s
+
+      - run:
+          name: Install dependencies
+          command: npm ci
+
+      - run:
+          name: Migrate and seed database
+          command: |
+            npm run db:migrate
+            npm run db:seed
+
+      - run:
+          name: Run E2E suite
+          command: npm run test:e2e
+
+      - store_test_results:
+          path: reports
+          when: always
+
+      - store_artifacts:
+          path: reports/e2e
+          destination: e2e-reports
+          when: always
+
+  notify-failure:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - run:
+          name: Send Slack failure notification
+          command: |
+            if [ -z "$SLACK_WEBHOOK_URL" ]; then
+              echo "SLACK_WEBHOOK_URL is not set - skipping notification"
+              exit 0
+            fi
+            curl -sS -X POST -H 'Content-Type: application/json' \
+              --data "{\"text\":\"Nightly E2E failed: $CIRCLE_BUILD_URL\"}" \
+              "$SLACK_WEBHOOK_URL"
+
+workflows:
+  nightly-e2e:
+    jobs:
+      - e2e
+      - notify-failure:
+          requires: [e2e]
+          context: notify
+          when: on_fail
+    triggers:
+      - schedule:
+          cron: "0 2 * * *"
+          filters:
+            branches:
+              only: [main]

@@ -1,12 +1,13 @@
 # Jenkins Use Cases - COMMON tier
 
-Simple, self-contained Jenkinsfiles for the most frequent needs. Both files
-are single `Jenkinsfile`s that can be dropped into a repo at its root.
+Simple, self-contained Jenkinsfiles for the most frequent needs. Each file
+is a single `Jenkinsfile` that can be dropped into a repo at its root.
 
 | File | What it does |
 |------|--------------|
 | `Jenkinsfile.common-webapp-cicd` | Lint -> test -> build a web app, then publish the build output (`dist/`) and deploy on the main branch. |
 | `Jenkinsfile.common-docker-image-ci` | Test -> build the container image -> scan it for CVEs -> push to a registry on the main branch. |
+| `Jenkinsfile.common-scheduled-e2e` | Cron-triggered (nightly) E2E run: `docker compose` brings up the backing services, migrates + seeds the database, runs the suite, archives JUnit/report artifacts and sends a Slack alert only when something fails. |
 
 ## Prerequisites
 

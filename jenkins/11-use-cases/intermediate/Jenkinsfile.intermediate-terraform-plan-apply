@@ -1,0 +1,115 @@
+// =============================================================================
+// FILE:    use-cases/intermediate/Jenkinsfile.intermediate-terraform-plan-apply
+// TIER:    INTERMEDIATE - infrastructure as code with a manual approval gate.
+// USE CASE: Multibranch job: every branch / PR runs fmt + init + validate +
+//           plan and archives plan.txt. Only `main` continues: a manual
+//           `input` step (release-managers) approves, then the saved plan
+//           file is applied.
+// REUSE:   Use in a MULTIBRANCH Pipeline job. Replace the parameter
+//           defaults, the credentials ID and the TF_ROOT default.
+// PLUGINS: Pipeline Aggregate, Credentials Binding, Workspace Cleanup.
+// PREREQUISITES:
+//   - Agent labeled `terraform` with Terraform 1.9.8 installed.
+//   - Username/password credential "aws-terraform" holding
+//     AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (prefer OIDC / IRSA in
+//     production - see 07-security/).
+//   - A Jenkins group `release-managers` allowed to approve the input.
+// KEY IDEAS:
+//   - The plan is computed once in the Plan stage and applied from the
+//     saved file (`apply tfplan`), so approvers release exactly what they
+//     reviewed - no re-plan drift.
+//   - `.terraform/` (providers + backend config) is stashed with tfplan so
+//     the Apply stage does not have to re-init.
+//   - Feature branches stop after the plan; nothing applies without main
+//     and a human approval.
+// =============================================================================
+
+pipeline {
+    agent { label 'terraform' }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    parameters {
+        string(name: 'TF_ROOT', defaultValue: 'infra/envs/prod', description: 'Terraform root module directory')
+        string(name: 'TF_STATE_BUCKET', defaultValue: 'my-tf-state', description: 'S3 bucket for remote state')
+        string(name: 'TF_STATE_KEY', defaultValue: 'prod/terraform.tfstate', description: 'State object key in the bucket')
+        string(name: 'TF_LOCK_TABLE', defaultValue: 'terraform-locks', description: 'DynamoDB table for state locking')
+        string(name: 'AWS_REGION', defaultValue: 'us-east-1', description: 'AWS region of the state bucket')
+    }
+
+    environment {
+        TF_IN_AUTOMATION = 'true'
+        TF_INPUT         = '0'
+    }
+
+    stages {
+        stage('Terraform Init and Validate') {
+            steps {
+                dir(params.TF_ROOT) {
+                    withCredentials([usernamePassword(credentialsId: 'aws-terraform', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                        sh '''
+                            terraform fmt -check -recursive
+                            terraform init \
+                                -backend-config="bucket=$TF_STATE_BUCKET" \
+                                -backend-config="key=$TF_STATE_KEY" \
+                                -backend-config="region=$AWS_REGION" \
+                                -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+                                -backend-config="encrypt=true"
+                            terraform validate
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                dir(params.TF_ROOT) {
+                    withCredentials([usernamePassword(credentialsId: 'aws-terraform', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                        sh '''
+                            terraform plan -lock-timeout=60s -out=tfplan
+                            terraform show -no-color tfplan > plan.txt
+                        '''
+                    }
+                }
+                archiveArtifacts artifacts: "${params.TF_ROOT}/plan.txt", allowEmptyArchive: false
+                stash name: 'tfplan', includes: "${params.TF_ROOT}/tfplan,${params.TF_ROOT}/.terraform/**"
+            }
+        }
+
+        stage('Approve Apply') {
+            when { branch 'main' }
+            steps {
+                timeout(time: 1, unit: 'HOURS') {
+                    input(
+                        message: "Apply the Terraform plan for ${params.TF_ROOT}?",
+                        ok: 'Approve',
+                        submitter: 'release-managers'
+                    )
+                }
+            }
+        }
+
+        stage('Terraform Apply') {
+            when { branch 'main' }
+            steps {
+                unstash 'tfplan'
+                dir(params.TF_ROOT) {
+                    withCredentials([usernamePassword(credentialsId: 'aws-terraform', usernameVariable: 'AWS_ACCESS_KEY_ID', passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                        sh 'terraform apply -lock-timeout=60s tfplan'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success { echo 'Terraform pipeline finished.' }
+        failure { echo 'Terraform pipeline failed - nothing was applied without a fresh plan.' }
+        always  { cleanWs() }
+    }
+}

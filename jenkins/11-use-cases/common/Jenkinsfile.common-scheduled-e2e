@@ -1,0 +1,86 @@
+// =============================================================================
+// FILE:    use-cases/common/Jenkinsfile.common-scheduled-e2e
+// TIER:    COMMON - nightly end-to-end regression run.
+// USE CASE: Cron-triggered job (02:00-ish daily): start dependencies with
+//           docker compose -> migrate + seed -> run the E2E suite ->
+//           publish JUnit + report artifacts -> Slack alert on failure ->
+//           always tear the dependencies down.
+// REUSE:   Use in a PIPELINE job (the cron trigger lives in this file).
+//           Replace ./scripts/e2e.sh, the compose file name, the Slack
+//           channel and the credentials ID.
+// PLUGINS: Pipeline Aggregate, JUnit (bundled), Slack Notification,
+//          Workspace Cleanup.
+// PREREQUISITES:
+//   - Agent with Docker and Docker Compose v2 (for docker-compose.e2e.yml).
+//   - Secret-text credential "slack-token" for slackSend.
+// KEY IDEAS:
+//   - `triggers { cron('H 2 * * *') }` schedules the job; `H` lets Jenkins
+//     spread load instead of firing exactly at 02:00.
+//   - The stage `post { always }` publishes reports even when the suite
+//     fails; the pipeline `post { always }` tears containers down no matter
+//     what happened.
+// =============================================================================
+
+pipeline {
+    agent any
+
+    triggers {
+        cron('H 2 * * *')
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        timestamps()
+    }
+
+    environment {
+        NODE_ENV     = 'test'
+        DATABASE_URL = 'postgres://app:app@localhost:5432/app_test'
+    }
+
+    stages {
+        stage('Start Dependencies') {
+            steps {
+                sh 'docker compose -f docker-compose.e2e.yml up -d --wait'
+            }
+        }
+
+        stage('Prepare Database') {
+            steps {
+                sh '''
+                    npm ci
+                    npm run db:migrate
+                    npm run db:seed
+                '''
+            }
+        }
+
+        stage('E2E Tests') {
+            steps {
+                sh './scripts/e2e.sh'
+            }
+            post {
+                always {
+                    junit testResults: 'reports/junit.xml', allowEmptyResults: true
+                    archiveArtifacts artifacts: 'reports/e2e/**', allowEmptyArchive: true
+                }
+            }
+        }
+    }
+
+    post {
+        failure {
+            slackSend(
+                channel: '#ci',
+                color: 'danger',
+                credentialsId: 'slack-token',
+                message: "Nightly E2E failed: ${env.JOB_NAME} #${env.BUILD_NUMBER} - ${env.BUILD_URL}"
+            )
+        }
+        always {
+            sh 'docker compose -f docker-compose.e2e.yml down -v || true'
+            cleanWs()
+        }
+    }
+}

@@ -1,0 +1,93 @@
+# =============================================================================
+# USE CASE : common/03-scheduled-e2e.yml
+# TIER     : COMMON - scheduled regression run (not a PR gate).
+# WHAT     : Every night (and on manual dispatch): install deps -> start a
+#            Postgres service -> migrate + seed -> run the E2E suite ->
+#            upload reports -> alert Slack when the run fails.
+# REUSE    : copy to .github/workflows/<your-name>.yml; replace the
+#            db:* / test:e2e npm scripts with your real commands.
+# PREREQUISITES:
+#   - Repository secret SLACK_WEBHOOK_URL (optional - the notify step skips
+#     cleanly when it is empty).
+#   - Schedules only run on the default branch; workflow_dispatch lets you
+#     run it on demand.
+# KEY IDEAS:
+#   - Tests run against a real Postgres started by `services:` with a
+#     health check, so the job waits for readiness before touching it.
+#   - Reports are uploaded even when the suite fails (`if: always()`), which
+#     is exactly when you need them most.
+# =============================================================================
+name: Nightly E2E Regression
+
+on:
+  schedule:
+    - cron: '0 2 * * *'          # 02:00 UTC every day
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://app:app@localhost:5432/app_test
+      NODE_ENV: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Migrate and seed database
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Run E2E suite
+        run: npm run test:e2e
+
+      - name: Upload E2E reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-reports
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Notify Slack on failure
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "SLACK_WEBHOOK_URL is not set - skipping notification"
+            exit 0
+          fi
+          curl -sS -X POST -H 'Content-Type: application/json' \
+            --data "{\"text\":\"Nightly E2E failed for ${GITHUB_REPOSITORY}: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$SLACK_WEBHOOK_URL"

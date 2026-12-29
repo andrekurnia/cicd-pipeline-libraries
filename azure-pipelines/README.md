@@ -45,7 +45,10 @@ language.
 | Send Slack notifications | `08-notifications/slack-notify.yml` |
 | Reuse steps across pipelines | `09-advanced/pipeline-with-templates.yml` + `build-steps-template.yml` |
 | Only build what changed in a monorepo | `use-cases/intermediate/02-monorepo-changes.yml` |
+| Terraform plan/apply with an approval gate | `use-cases/intermediate/03-terraform-plan-apply.yml` |
+| Nightly scheduled regression run | `use-cases/common/03-scheduled-e2e.yml` |
 | Tag-driven cross-platform release | `use-cases/advanced/02-cross-platform-release.yml` |
+| Supply-chain hardened image release (SBOM + signature) | `use-cases/advanced/03-supply-chain-release.yml` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -83,9 +86,12 @@ azure-pipelines/
 │   └── pipeline-with-templates.yml
 └── use-cases/                         end-to-end pipelines by tier
     ├── README.md
-    ├── common/                        01-webapp-cicd.yml, 02-docker-image-ci.yml
-    ├── intermediate/                  01-microservice-release.yml, 02-monorepo-changes.yml
-    └── advanced/                      01-gitops-release.yml, 02-cross-platform-release.yml
+    ├── common/                        01-webapp-cicd.yml, 02-docker-image-ci.yml,
+    │                                  03-scheduled-e2e.yml
+    ├── intermediate/                  01-microservice-release.yml, 02-monorepo-changes.yml,
+    │                                  03-terraform-plan-apply.yml
+    └── advanced/                      01-gitops-release.yml, 02-cross-platform-release.yml,
+                                       03-supply-chain-release.yml
 ```
 
 ---

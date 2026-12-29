@@ -1,0 +1,113 @@
+# =============================================================================
+# USE CASE : common/03-scheduled-e2e.yml
+# TIER     : COMMON - scheduled regression run (not a PR gate).
+# WHAT     : Nightly (and manual run): Node setup -> Postgres service
+#            container -> wait for readiness -> migrate + seed -> E2E suite ->
+#            publish JUnit + report artifact -> Slack alert on failure.
+# REUSE    : point this file at your repo as `azure-pipelines.yml`; replace
+#            the db:* / test:e2e npm scripts with your real commands.
+# PREREQUISITES:
+#   - Pipeline variable SLACK_WEBHOOK_URL (mark it "Keep this value secret").
+#   - Schedules only run on the branch listed under `schedules` (main).
+#     Manual runs use Run pipeline in the portal.
+# KEY IDEAS:
+#   - `services:` starts Postgres next to the job on localhost:5432; the
+#     first step waits for the port because Azure does not health-check
+#     service containers.
+#   - `condition: always()` keeps test results and the report artifact even
+#     when the suite fails.
+# =============================================================================
+trigger: none
+pr: none
+
+schedules:
+  - cron: '0 2 * * *'
+    displayName: Nightly E2E regression
+    branches:
+      include:
+        - main
+    always: true
+
+variables:
+  nodeVersion: '20.x'
+  DATABASE_URL: 'postgres://app:app@localhost:5432/app_test'
+  NODE_ENV: test
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: E2E
+    displayName: Nightly E2E
+    jobs:
+      - job: e2e
+        displayName: E2E regression suite
+        timeoutInMinutes: 30
+        services:
+          postgres:
+            image: postgres:16
+            ports:
+              - 5432:5432
+            env:
+              POSTGRES_USER: app
+              POSTGRES_PASSWORD: app
+              POSTGRES_DB: app_test
+        steps:
+          - checkout: self
+
+          - task: NodeTool@0
+            displayName: Use Node $(nodeVersion)
+            inputs:
+              versionSpec: $(nodeVersion)
+
+          - bash: |
+              for i in $(seq 1 30); do
+                if (echo > /dev/tcp/localhost/5432) 2>/dev/null; then
+                  echo "Postgres is ready"
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "Postgres did not become ready in time" >&2
+              exit 1
+            displayName: Wait for Postgres
+
+          - bash: |
+              set -euo pipefail
+              npm ci
+              npm run db:migrate
+              npm run db:seed
+              npm run test:e2e
+            displayName: Run E2E suite
+            env:
+              DATABASE_URL: $(DATABASE_URL)
+              NODE_ENV: $(NODE_ENV)
+
+          - task: PublishTestResults@2
+            displayName: Publish JUnit results
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: reports/junit.xml
+              failTaskOnMissingResultsFile: false
+              testRunTitle: Nightly E2E
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish E2E reports
+            condition: always()
+            inputs:
+              targetPath: reports
+              artifact: e2e-reports
+
+          - bash: |
+              if [ -z "$SLACK_WEBHOOK_URL" ]; then
+                echo "SLACK_WEBHOOK_URL is not set - skipping notification"
+                exit 0
+              fi
+              curl -sS -X POST -H 'Content-Type: application/json' \
+                --data "{\"text\":\"Nightly E2E failed: $(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)\"}" \
+                "$SLACK_WEBHOOK_URL"
+            displayName: Notify Slack on failure
+            condition: failed()
+            env:
+              SLACK_WEBHOOK_URL: $(SLACK_WEBHOOK_URL)

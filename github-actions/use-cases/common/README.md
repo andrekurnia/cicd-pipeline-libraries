@@ -7,6 +7,7 @@ complete workflow: copy it to `.github/workflows/<name>.yml`.
 |------|--------------|
 | `01-webapp-pages-cicd.yml` | Lint -> test -> build a web app, upload the Pages artifact and deploy it to GitHub Pages on `main`. |
 | `02-docker-image-ci.yml` | Test -> compute image tags with `docker/metadata-action` -> build and push the image to GitHub Container Registry (or your registry), pushing only outside pull requests. |
+| `03-scheduled-e2e.yml` | Cron-triggered (02:00 UTC nightly) or manual E2E run against a `postgres:16` service container: migrate + seed -> E2E suite -> always-uploaded reports -> Slack alert on failure (skipped if no webhook secret is set). |
 
 ## Prerequisites
 

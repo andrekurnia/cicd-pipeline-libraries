@@ -1,0 +1,126 @@
+# =============================================================================
+# USE CASE : intermediate/03-terraform-plan-apply.yml
+# TIER     : INTERMEDIATE - infrastructure as code with an approval gate.
+# WHAT     : Pull request -> fmt/init/validate/plan, publish the plan file.
+#            Push to main -> same plan stage, then a deployment job bound to
+#            the `production` environment (configure Approvals there): the
+#            saved plan file is applied only after someone approves.
+# REUSE    : copy to the repo root as `azure-pipelines.yml`; point tfRoot at
+#            your Terraform root module.
+# PREREQUISITES:
+#   - Variable group `terraform-prod` with AWS_REGION, TF_STATE_BUCKET,
+#     TF_STATE_KEY, TF_LOCK_TABLE, and secret variables AWS_ACCESS_KEY_ID /
+#     AWS_SECRET_ACCESS_KEY (link it to Key Vault if you can; prefer OIDC /
+#     workload identity in production - see 07-security/).
+#   - Pipelines -> Environments -> create `production` and add Approvals
+#     and checks.
+# KEY IDEAS:
+#   - `environment: production` on the deployment job is what pauses the
+#     run for approval; the approval itself is portal configuration, not YAML.
+#   - The plan is applied from the saved file (`apply tfplan`), so reviewers
+#     approve exactly what runs.
+#   - `condition: and(succeeded(), ne(Build.Reason, 'PullRequest'))` keeps
+#     applies off pull requests even if approvals are broad.
+# =============================================================================
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - infra/**
+      - azure-pipelines.yml
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - infra/**
+      - azure-pipelines.yml
+
+variables:
+  - group: terraform-prod
+  - name: tfVersion
+    value: '1.9.8'
+  - name: tfRoot
+    value: '$(Build.SourcesDirectory)/infra/envs/prod'
+  - name: TF_IN_AUTOMATION
+    value: 'true'
+  - name: TF_INPUT
+    value: '0'
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Plan
+    displayName: Terraform plan
+    jobs:
+      - job: plan
+        displayName: fmt, init, validate, plan
+        timeoutInMinutes: 20
+        steps:
+          - checkout: self
+
+          - task: TerraformInstaller@1
+            displayName: Install Terraform $(tfVersion)
+            inputs:
+              terraformVersion: $(tfVersion)
+
+          - bash: |
+              set -euo pipefail
+              mkdir -p out
+              terraform fmt -check -recursive
+              terraform init \
+                -backend-config="bucket=$TF_STATE_BUCKET" \
+                -backend-config="key=$TF_STATE_KEY" \
+                -backend-config="region=$AWS_REGION" \
+                -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+                -backend-config="encrypt=true"
+              terraform validate
+              terraform plan -lock-timeout=60s -out=out/tfplan
+              terraform show -no-color out/tfplan > out/plan.txt
+            workingDirectory: $(tfRoot)
+            displayName: Terraform fmt, init, validate, plan
+
+          - publish: $(tfRoot)/out
+            displayName: Publish plan artifact
+            artifact: terraform-plan
+
+  - stage: Apply
+    displayName: Terraform apply (production)
+    dependsOn: Plan
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: apply
+        displayName: Apply saved plan
+        environment: production
+        timeoutInMinutes: 20
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - download: current
+                  artifact: terraform-plan
+
+                - task: TerraformInstaller@1
+                  displayName: Install Terraform $(tfVersion)
+                  inputs:
+                    terraformVersion: $(tfVersion)
+
+                - bash: |
+                    set -euo pipefail
+                    cp "$(Pipeline.Workspace)/terraform-plan/tfplan" ./tfplan
+                    terraform init \
+                      -backend-config="bucket=$TF_STATE_BUCKET" \
+                      -backend-config="key=$TF_STATE_KEY" \
+                      -backend-config="region=$AWS_REGION" \
+                      -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+                      -backend-config="encrypt=true"
+                    terraform apply -lock-timeout=60s tfplan
+                  workingDirectory: $(tfRoot)
+                  displayName: Apply saved plan

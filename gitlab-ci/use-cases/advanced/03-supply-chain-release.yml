@@ -1,0 +1,128 @@
+# =============================================================================
+# USE CASE : advanced/03-supply-chain-release.yml
+# TIER     : ADVANCED - supply-chain hardened container release.
+# WHAT     : Push a v* tag -> multi-arch (amd64 + arm64) buildx build pushed
+#            to the GitLab registry -> Trivy scan -> Syft SPDX SBOM ->
+#            cosign sign + attach the SBOM as an attestation -> consumer-side
+#            verify. The digest is passed between jobs via a dotenv artifact.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; adjust the stage
+#            names and the trigger rule if your tags look different.
+# PREREQUISITES:
+#   - Runner with Docker executor and a PRIVILEGED dind service (needed by
+#     multi-platform buildx). The shared gitlab.com runners are privileged.
+#   - CI/CD variables (Protected):
+#       COSIGN_PRIVATE_KEY (File), COSIGN_PUBLIC_KEY (File),
+#       COSIGN_PASSWORD (Masked). Create the pair once with
+#       `cosign generate-key-pair`.
+#   - In production prefer keyless (OIDC) signing with `id_tokens:` - see
+#     07-security/.
+# KEY IDEAS:
+#   - The build job never relies on the tag afterwards: the manifest digest
+#     is extracted from buildx metadata and every later job uses
+#     image@sha256:..., so scan / SBOM / signature cover one exact artifact.
+#   - Trivy authenticates with TRIVY_USERNAME / TRIVY_PASSWORD; Syft gets the
+#     docker login config mounted read-only - both can read the private
+#     registry without extra setup.
+#   - The `needs:` map downloads only the artifacts each job uses.
+# =============================================================================
+stages:
+  - build
+  - scan
+  - sbom
+  - sign
+
+variables:
+  DOCKER_TLS_CERTDIR: "/certs"
+  IMAGE: "$CI_REGISTRY_IMAGE"
+  TRIVY_IMAGE: "aquasec/trivy:0.55.0"
+  SYFT_IMAGE: "anchore/syft:v1.10.0"
+  COSIGN_VERSION: "v2.4.1"
+
+.release-rules: &release-rules
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+release-build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - docker buildx create --name multi --use --driver docker-container
+    - |
+      docker buildx build \
+        --platform linux/amd64,linux/arm64 \
+        --push \
+        --tag "$IMAGE:$CI_COMMIT_TAG" \
+        --metadata-file build-meta.json \
+        .
+    - |
+      DIGEST="$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' build-meta.json)"
+      test -n "$DIGEST" || { echo "digest not found in build-meta.json"; exit 1; }
+      echo "IMAGE_DIGEST=$DIGEST" > image.env
+      cat image.env
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - build-meta.json
+    reports:
+      dotenv: image.env
+  <<: *release-rules
+
+scan-image:
+  stage: scan
+  needs: [release-build]
+  image:
+    name: $TRIVY_IMAGE
+    entrypoint: [""]
+  variables:
+    TRIVY_USERNAME: "$CI_REGISTRY_USER"
+    TRIVY_PASSWORD: "$CI_REGISTRY_PASSWORD"
+  script:
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE@$IMAGE_DIGEST"
+  <<: *release-rules
+
+generate-sbom:
+  stage: sbom
+  needs: [release-build]
+  image: docker:27
+  services:
+    - docker:27-dind
+  script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    - |
+      docker run --rm \
+        -v /root/.docker/config.json:/root/.docker/config.json:ro \
+        -v "$PWD:/work" \
+        "$SYFT_IMAGE" "$IMAGE@$IMAGE_DIGEST" \
+        -o "spdx-json=/work/sbom.spdx.json"
+    - ls -l sbom.spdx.json
+  artifacts:
+    expire_in: 2 weeks
+    paths:
+      - sbom.spdx.json
+  <<: *release-rules
+
+sign-image:
+  stage: sign
+  needs:
+    - release-build
+    - job: scan-image
+      artifacts: false
+    - job: generate-sbom
+      artifacts: true
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache curl
+    - curl -fsSLo /usr/local/bin/cosign "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+    - chmod +x /usr/local/bin/cosign
+    - cosign version
+  script:
+    - |
+      set -e
+      REF="$IMAGE@$IMAGE_DIGEST"
+      cosign sign --yes --key "$COSIGN_PRIVATE_KEY" "$REF"
+      cosign attest --yes --key "$COSIGN_PRIVATE_KEY" --predicate sbom.spdx.json --type spdxjson "$REF"
+      cosign verify --key "$COSIGN_PUBLIC_KEY" "$REF"
+  <<: *release-rules

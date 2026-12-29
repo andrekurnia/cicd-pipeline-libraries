@@ -67,9 +67,10 @@ pipeline files AND the documentation around them are updated together.
    `advanced/` and a README in every folder.
 2. Write a tool-level `README.md`: how to use, decision table, folder map,
    quick-reference anatomy, tool/image checklist, accuracy notes.
-3. Use the same 6 use-case scenarios where they make sense (web app CI/CD,
-   container image CI, microservice release, monorepo changes, GitOps
-   release, cross-platform release).
+3. Use the same 9 use-case scenarios where they make sense (web app CI/CD,
+   container image CI, scheduled E2E regression, microservice release,
+   monorepo changes, Terraform plan/apply, GitOps release, cross-platform
+   release, supply-chain hardened image release).
 4. Update the master `README.md`: folder tree, "Which tool folder do I
    need?", "Library layout" extras, "Use cases by tier", concept map, and
    accuracy notes.

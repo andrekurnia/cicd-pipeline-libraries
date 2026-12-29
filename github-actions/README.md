@@ -51,6 +51,9 @@ folder has a README explaining each file in plain language.
 | Post a Slack message + job summary | `08-notifications/slack-and-summary.yml` |
 | Reuse one workflow from many repos | `09-advanced/reusable-workflow.yml` + `caller-workflow.yml` |
 | Understand matrix `include` / `exclude` | `09-advanced/matrix-build.yml` |
+| Terraform plan/apply with an approval gate | `use-cases/intermediate/03-terraform-plan-apply.yml` |
+| Nightly scheduled regression run | `use-cases/common/03-scheduled-e2e.yml` |
+| Supply-chain hardened image release (SBOM + signature) | `use-cases/advanced/03-supply-chain-release.yml` |
 | Full real-world workflows (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -97,10 +100,13 @@ github-actions/
     ├── README.md
     ├── common/                       01-webapp-pages-cicd.yml
     │                                 02-docker-image-ci.yml
+    │                                 03-scheduled-e2e.yml
     ├── intermediate/                 01-microservice-release.yml
     │                                 02-monorepo-path-filters.yml
+    │                                 03-terraform-plan-apply.yml
     └── advanced/                     01-gitops-argocd-release.yml
                                       02-cross-platform-release.yml
+                                      03-supply-chain-release.yml
 ```
 
 Each numbered folder has its own `README.md` with a per-file explanation.
@@ -233,7 +239,10 @@ Pin these (`@vN`); "preinstalled" needs no action.
 | `github/codeql-action/upload-sarif@v3` | `07-security/trivy-sarif-scan.yml` |
 | `actions/upload-pages-artifact@v3`, `deploy-pages@v4` | `use-cases/common/01-webapp-pages-cicd.yml` |
 | `dorny/paths-filter@v3` | `use-cases/intermediate/02-monorepo-path-filters.yml` |
+| `hashicorp/setup-terraform@v3` | `use-cases/intermediate/03-terraform-plan-apply.yml` |
 | `imranismail/setup-kustomize@v2` | `use-cases/advanced/01-gitops-argocd-release.yml` |
+| `docker/setup-qemu-action@v3` | `use-cases/advanced/03-supply-chain-release.yml` |
+| `aquasecurity/trivy-action@0.28.0`, `anchore/sbom-action@v0`, `sigstore/cosign-installer@v3` | `use-cases/advanced/03-supply-chain-release.yml` |
 | `kubectl`, `gh`, `curl`, `docker`, `aws` CLI | preinstalled on `ubuntu-latest` runners |
 
 ---

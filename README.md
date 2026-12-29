@@ -60,11 +60,11 @@ Tool-specific extras:
 | Tool | Extra folders | What they are |
 |------|---------------|---------------|
 | Jenkins | `10-shared-library/` | the library side (`vars/notifySlack.groovy`) |
-| Jenkins | `11-use-cases/` | the use-case tiers for Jenkins (same 6 scenarios as the other tools) |
-| GitHub Actions | `use-cases/` | 6 scenarios (2 per tier) |
-| GitLab CI | `use-cases/` | 6 scenarios (2 per tier) |
-| Azure Pipelines | `use-cases/` | 6 scenarios (2 per tier) |
-| CircleCI | `use-cases/` | 6 scenarios (2 per tier) |
+| Jenkins | `11-use-cases/` | the use-case tiers for Jenkins (same 9 scenarios as the other tools) |
+| GitHub Actions | `use-cases/` | 9 scenarios (3 per tier) |
+| GitLab CI | `use-cases/` | 9 scenarios (3 per tier) |
+| Azure Pipelines | `use-cases/` | 9 scenarios (3 per tier) |
+| CircleCI | `use-cases/` | 9 scenarios (3 per tier) |
 
 ---
 
@@ -74,10 +74,13 @@ Tool-specific extras:
 |------|----------|---------|----------------|-----------|-----------------|----------|
 | common | Web app CI/CD (lint/test/build -> publish/deploy) | `common-webapp-cicd` | `common/01-webapp-pages-cicd` | `common/01-webapp-pages` | `common/01-webapp-cicd` | `common/01-webapp-cicd` |
 | common | Container image CI (test -> scan -> push) | `common-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` | `common/02-docker-image-ci` |
+| common | Scheduled nightly E2E regression (cron -> services -> reports -> Slack on failure) | `common-scheduled-e2e` | `common/03-scheduled-e2e` | `common/03-scheduled-e2e` | `common/03-scheduled-e2e` | `common/03-scheduled-e2e` |
 | intermediate | Microservice release (staging -> approval -> prod -> rollback -> Slack) | `intermediate-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` | `intermediate/01-microservice-release` |
 | intermediate | Monorepo change-based builds | `intermediate-monorepo-changes` | `intermediate/02-monorepo-path-filters` | `intermediate/02-monorepo-changes` | `intermediate/02-monorepo-changes` | `intermediate/02-monorepo-changes` |
+| intermediate | Terraform plan/apply (IaC with saved plan + approval gate) | `intermediate-terraform-plan-apply` | `intermediate/03-terraform-plan-apply` | `intermediate/03-terraform-plan-apply` | `intermediate/03-terraform-plan-apply` | `intermediate/03-terraform-plan-apply` |
 | advanced | GitOps release (CI commits manifests; Argo CD deploys) | `advanced-gitops-release` | `advanced/01-gitops-argocd-release` | `advanced/01-gitops-argocd-release` | `advanced/01-gitops-release` | `advanced/01-gitops-release` |
 | advanced | Cross-platform tag release with checksums | `advanced-crossplatform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` | `advanced/02-cross-platform-release` |
+| advanced | Supply-chain hardened image release (multi-arch, scan, SBOM, sign) | `advanced-supply-chain-release` | `advanced/03-supply-chain-release` | `advanced/03-supply-chain-release` | `advanced/03-supply-chain-release` | `advanced/03-supply-chain-release` |
 
 Each `use-cases/README.md` explains reuse steps, prerequisites and what each
 tier adds over the previous one.
@@ -123,6 +126,8 @@ another.
 | Container build | `docker.build` / `docker.withRegistry` | `docker/build-push-action` | `docker:27-dind` service | `Docker@2` | `machine` executor + docker CLI |
 | Scan for CVEs | Trivy plugin / `docker run aquasec/trivy` | Trivy action / `trivy fs` + SARIF upload | `aquasec/trivy` image | script step (`docker run aquasec/trivy`) | script step |
 | Quality gate (Sonar) | `waitForQualityGate` | `sonarqube-quality-gate-action` | `sonar-scanner -Dsonar.qualitygate.wait=true` | `SonarQubePrepare/Analyze/Publish@6` | script step (`sonar-scanner`) |
+| Infra-as-code plan/apply (Terraform) | stash `tfplan` + `input` approval | Environment reviewers + `apply tfplan` | `when: manual` + `allow_failure: false` + `apply tfplan` | `environment:` approvals + `apply tfplan` | `type: approval` hold + `apply tfplan` |
+| SBOM + image signing | `cosign` via `sh` (keys from credentials) | `anchore/sbom-action` + `cosign-installer` | `syft` + `cosign` binaries loaded in jobs | `syft` + `cosign` in bash steps | `syft` + `cosign` on machine executor |
 | Least-privilege token | plugin-based auth | `permissions:` block | `CI_JOB_TOKEN` scopes + masked/protected vars | service connection scopes | context restrictions |
 
 ---

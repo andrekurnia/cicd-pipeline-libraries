@@ -1,0 +1,147 @@
+# =============================================================================
+# USE CASE : intermediate/03-terraform-plan-apply.yml
+# TIER     : INTERMEDIATE - infrastructure as code with a human approval gate.
+# WHAT     : Pull request -> terraform fmt/init/validate/plan, upload the plan
+#            file. Push to main -> same plan, then the `production` Environment
+#            (required reviewers) pauses the `apply` job until someone
+#            approves; only the saved plan file is applied.
+# REUSE    : copy to .github/workflows/<your-name>.yml; set TF_WORKING_DIR
+#            and the infra/** paths to your Terraform root module.
+# PREREQUISITES:
+#   - Settings -> Environments -> create `production` and add Required
+#     reviewers (that Environment is the approval gate).
+#   - Secrets: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (prefer OIDC in
+#     production - see 07-security/oidc-aws.yml).
+#   - Variables: AWS_REGION, TF_STATE_BUCKET, TF_STATE_KEY, TF_LOCK_TABLE
+#     (S3 backend + DynamoDB state lock).
+# KEY IDEAS:
+#   - The plan is computed once and applied byte-for-byte (`apply tfplan`),
+#     so reviewers approve exactly what runs - no re-plan drift.
+#   - `concurrency` serialises applies: two merged PRs never run
+#     `terraform apply` at the same time.
+#   - The plan artifact can contain sensitive values; it is kept 5 days.
+# =============================================================================
+name: Terraform Plan and Apply
+
+on:
+  pull_request:
+    paths:
+      - 'infra/**'
+      - '.github/workflows/terraform-plan-apply.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/terraform-plan-apply.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: '1.9.8'
+  TF_IN_AUTOMATION: 'true'
+  TF_INPUT: '0'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.TF_STATE_KEY }}
+      TF_LOCK_TABLE: ${{ vars.TF_LOCK_TABLE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init
+        run: |
+          terraform init \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+            -backend-config="encrypt=true"
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -lock-timeout=60s -out=tfplan
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "### Terraform plan"
+            echo ""
+            echo "- Trigger: ${{ github.event_name }} on ${{ github.ref_name }}"
+            echo "- Plan artifact: tfplan (download from this run)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: infra/envs/prod/tfplan
+          retention-days: 5
+          if-no-files-found: error
+
+  apply:
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: terraform-apply
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.TF_STATE_KEY }}
+      TF_LOCK_TABLE: ${{ vars.TF_LOCK_TABLE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Download plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: infra/envs/prod
+
+      - name: Terraform init
+        run: |
+          terraform init \
+            -backend-config="bucket=$TF_STATE_BUCKET" \
+            -backend-config="key=$TF_STATE_KEY" \
+            -backend-config="region=$AWS_REGION" \
+            -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+            -backend-config="encrypt=true"
+
+      - name: Terraform apply
+        run: terraform apply -lock-timeout=60s tfplan

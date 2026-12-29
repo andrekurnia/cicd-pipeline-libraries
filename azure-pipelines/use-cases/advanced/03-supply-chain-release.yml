@@ -1,0 +1,143 @@
+# =============================================================================
+# USE CASE : advanced/03-supply-chain-release.yml
+# TIER     : ADVANCED - supply-chain hardened container release.
+# WHAT     : Push a v* tag -> multi-arch (amd64 + arm64) buildx build and
+#            push to the registry -> Trivy scan -> Syft SPDX SBOM -> cosign
+#            sign + attach the SBOM as an attestation -> verify the signature
+#            like a consumer would -> publish SBOM + build metadata.
+# REUSE    : replace the registry, repository and service connection; adjust
+#            the tag trigger if your tags look different.
+# PREREQUISITES:
+#   - Docker Registry service connection `acr-service-connection`.
+#   - Secret pipeline variables: COSIGN_PRIVATE_KEY_B64 and
+#     COSIGN_PUBLIC_KEY_B64 (base64 of cosign.key / cosign.pub from
+#     `cosign generate-key-pair`) and COSIGN_PASSWORD.
+#   - In production prefer keyless (OIDC) signing with workload identity
+#     federation - see 07-security/.
+# KEY IDEAS:
+#   - The image is pushed by buildx and addressed by digest afterwards
+#     (registry/repo@sha256:...), so scan, SBOM and signature cover the
+#     exact artifact that was built.
+#   - Trivy and Syft read the registry credentials from the docker config
+#     written by `Docker@2 command: login` (mounted read-only).
+#   - The signing keys are decoded into the agent workspace and removed
+#     when the step finishes; hosted agents are ephemeral anyway.
+# =============================================================================
+trigger:
+  branches:
+    exclude:
+      - '*'
+  tags:
+    include:
+      - 'v*'
+
+pr: none
+
+variables:
+  dockerRegistryServiceConnection: 'acr-service-connection'   # CHANGE ME
+  containerRegistry: 'myregistry.azurecr.io'                  # CHANGE ME
+  imageRepository: 'my-service'                               # CHANGE ME
+  cosignVersion: 'v2.4.1'
+  syftImage: 'anchore/syft:v1.10.0'
+  trivyImage: 'aquasec/trivy:0.55.0'
+  tagName: $[replace(variables['Build.SourceBranch'], 'refs/tags/', '')]
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Release
+    displayName: Supply chain hardened image release
+    jobs:
+      - job: supplyChain
+        displayName: Build, scan, SBOM, sign
+        timeoutInMinutes: 45
+        steps:
+          - checkout: self
+
+          - task: Docker@2
+            displayName: Log in to the registry
+            inputs:
+              command: login
+              containerRegistry: $(dockerRegistryServiceConnection)
+
+          - bash: |
+              set -euo pipefail
+              docker run --privileged --rm tonistiigi/binfmt --install arm64
+              docker buildx create --name multi --use --driver docker-container
+              docker buildx build \
+                --platform linux/amd64,linux/arm64 \
+                --push \
+                --tag "$IMAGE:$TAG" \
+                --metadata-file build-meta.json \
+                .
+              DIGEST="$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' build-meta.json)"
+              test -n "$DIGEST" || { echo "digest not found in build-meta.json"; exit 1; }
+              echo "##vso[task.setvariable variable=imageDigest]$DIGEST"
+              echo "Image digest: $DIGEST"
+            displayName: Build and push multi-arch image
+            env:
+              IMAGE: $(containerRegistry)/$(imageRepository)
+              TAG: $(tagName)
+
+          - bash: |
+              set -euo pipefail
+              docker run --rm \
+                -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+                "$TRIVY_IMAGE" image \
+                --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+                "$IMAGE@$IMAGE_DIGEST"
+            displayName: Scan image with Trivy
+            env:
+              IMAGE: $(containerRegistry)/$(imageRepository)
+              IMAGE_DIGEST: $(imageDigest)
+              TRIVY_IMAGE: $(trivyImage)
+
+          - bash: |
+              set -euo pipefail
+              docker run --rm \
+                -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+                -v "$(Build.SourcesDirectory):/work" \
+                "$SYFT_IMAGE" "$IMAGE@$IMAGE_DIGEST" \
+                -o "spdx-json=/work/sbom.spdx.json"
+              ls -l sbom.spdx.json
+            displayName: Generate SPDX SBOM with Syft
+            env:
+              IMAGE: $(containerRegistry)/$(imageRepository)
+              IMAGE_DIGEST: $(imageDigest)
+              SYFT_IMAGE: $(syftImage)
+
+          - bash: |
+              set -euo pipefail
+              curl -fsSLo cosign \
+                "https://github.com/sigstore/cosign/releases/download/$(cosignVersion)/cosign-linux-amd64"
+              chmod +x cosign
+              ./cosign version
+            displayName: Install cosign
+
+          - bash: |
+              set -euo pipefail
+              echo "$COSIGN_PRIVATE_KEY_B64" | base64 -d > cosign.key
+              echo "$COSIGN_PUBLIC_KEY_B64" | base64 -d > cosign.pub
+              chmod 600 cosign.key
+              REF="$IMAGE@$IMAGE_DIGEST"
+              ./cosign sign --yes --key cosign.key "$REF"
+              ./cosign attest --yes --key cosign.key \
+                --predicate sbom.spdx.json --type spdxjson "$REF"
+              ./cosign verify --key cosign.pub "$REF"
+              rm -f cosign.key cosign.pub
+            displayName: Sign, attest SBOM, verify
+            env:
+              IMAGE: $(containerRegistry)/$(imageRepository)
+              IMAGE_DIGEST: $(imageDigest)
+              COSIGN_PRIVATE_KEY_B64: $(COSIGN_PRIVATE_KEY_B64)
+              COSIGN_PUBLIC_KEY_B64: $(COSIGN_PUBLIC_KEY_B64)
+              COSIGN_PASSWORD: $(COSIGN_PASSWORD)
+
+          - publish: $(Build.SourcesDirectory)/sbom.spdx.json
+            displayName: Publish SBOM
+            artifact: sbom
+
+          - publish: $(Build.SourcesDirectory)/build-meta.json
+            displayName: Publish build metadata
+            artifact: build-meta

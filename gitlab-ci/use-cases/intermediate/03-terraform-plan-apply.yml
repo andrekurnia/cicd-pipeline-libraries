@@ -1,0 +1,97 @@
+# =============================================================================
+# USE CASE : intermediate/03-terraform-plan-apply.yml
+# TIER     : INTERMEDIATE - infrastructure as code with a manual gate.
+# WHAT     : Merge request -> fmt + init + validate. Branch / MR -> plan,
+#            saved as an artifact. Default branch -> the same plan, then a
+#            manual `apply` job that runs the saved plan file.
+# REUSE    : copy to the repo root as `.gitlab-ci.yml`; point TF_ROOT at your
+#            Terraform root module.
+# PREREQUISITES:
+#   - CI/CD variables (Masked + Protected): AWS_ACCESS_KEY_ID,
+#     AWS_SECRET_ACCESS_KEY, TF_STATE_BUCKET, TF_STATE_KEY, TF_LOCK_TABLE,
+#     AWS_REGION. Prefer OIDC in production - see 07-security/oidc-aws.yml.
+#   - `resource_group` keeps two applies from running at the same time.
+# KEY IDEAS:
+#   - The plan is computed once and applied byte-for-byte (`apply tfplan`),
+#     so the approver releases exactly the plan they reviewed.
+#   - `when: manual` on the apply job is the approval gate; `allow_failure:
+#     false` makes it a required, blocking step of the pipeline.
+#   - fmt/init/validate uses `-backend=false` so it needs no credentials.
+# =============================================================================
+stages:
+  - validate
+  - plan
+  - apply
+
+variables:
+  TF_IMAGE: "hashicorp/terraform:1.9.8"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "0"
+  TF_ROOT: "infra/envs/prod"
+
+terraform-fmt-validate:
+  stage: validate
+  image:
+    name: $TF_IMAGE
+    entrypoint: [""]
+  before_script:
+    - cd "$TF_ROOT"
+  script:
+    - terraform fmt -check -recursive
+    - terraform init -backend=false
+    - terraform validate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+terraform-plan:
+  stage: plan
+  image:
+    name: $TF_IMAGE
+    entrypoint: [""]
+  before_script:
+    - cd "$TF_ROOT"
+  script:
+    - |
+      terraform init \
+        -backend-config="bucket=$TF_STATE_BUCKET" \
+        -backend-config="key=$TF_STATE_KEY" \
+        -backend-config="region=$AWS_REGION" \
+        -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+        -backend-config="encrypt=true"
+    - terraform validate
+    - terraform plan -lock-timeout=60s -out=tfplan
+    - terraform show -no-color tfplan > plan.txt
+  artifacts:
+    expire_in: 1 week
+    paths:
+      - $TF_ROOT/tfplan
+      - $TF_ROOT/plan.txt
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+terraform-apply:
+  stage: apply
+  image:
+    name: $TF_IMAGE
+    entrypoint: [""]
+  needs: [terraform-plan]
+  resource_group: terraform-prod
+  environment:
+    name: production
+  before_script:
+    - cd "$TF_ROOT"
+  script:
+    - |
+      terraform init \
+        -backend-config="bucket=$TF_STATE_BUCKET" \
+        -backend-config="key=$TF_STATE_KEY" \
+        -backend-config="region=$AWS_REGION" \
+        -backend-config="dynamodb_table=$TF_LOCK_TABLE" \
+        -backend-config="encrypt=true"
+    - terraform apply -lock-timeout=60s tfplan
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  allow_failure: false

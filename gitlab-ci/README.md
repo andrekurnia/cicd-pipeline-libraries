@@ -51,6 +51,9 @@ a README explaining each file in plain language.
 | Send Slack notifications | `08-notifications/slack-notify.yml` |
 | Split a big pipeline into child pipelines | `09-advanced/parent-pipeline.yml` + `child-pipeline.yml` |
 | Reuse templates (`extends` / `include`) | `09-advanced/extends-and-include.yml` |
+| Terraform plan/apply with an approval gate | `use-cases/intermediate/03-terraform-plan-apply.yml` |
+| Nightly scheduled regression run | `use-cases/common/03-scheduled-e2e.yml` |
+| Supply-chain hardened image release (SBOM + signature) | `use-cases/advanced/03-supply-chain-release.yml` |
 | Full real-world pipelines (common -> intermediate -> advanced) | `use-cases/` (start with its README) |
 
 ---
@@ -96,10 +99,13 @@ gitlab-ci/
     ├── README.md
     ├── common/                       01-webapp-pages.yml
     │                                 02-docker-image-ci.yml
+    │                                 03-scheduled-e2e.yml
     ├── intermediate/                 01-microservice-release.yml
     │                                 02-monorepo-changes.yml
+    │                                 03-terraform-plan-apply.yml
     └── advanced/                     01-gitops-argocd-release.yml
                                       02-cross-platform-release.yml
+                                      03-supply-chain-release.yml
 ```
 
 Each numbered folder has its own `README.md` with a per-file explanation.
@@ -225,7 +231,9 @@ First matching rule wins. `rules` replaces the legacy `only`/`except`.
 | `alpine:3.20` + kubectl downloaded from `dl.k8s.io` | `05-deploy/k8s-deploy.yml`, `environment-promotion.yml` |
 | `alpine:3.20` + `aws-cli` | `05-deploy/aws-s3-cloudfront.yml` |
 | `registry.gitlab.com/gitlab-org/release-cli:latest` | `06-triggers/tag-release.yml`, `use-cases/advanced/02-*` |
-| `aquasec/trivy:0.55.0` (with `entrypoint: [""]`) | `07-security/trivy-scan.yml`, `use-cases/common/02-*` |
+| `aquasec/trivy:0.55.0` (with `entrypoint: [""]`) | `07-security/trivy-scan.yml`, `use-cases/common/02-*`, `use-cases/advanced/03-*` |
+| `hashicorp/terraform:1.9.8` (with `entrypoint: [""]`) | `use-cases/intermediate/03-terraform-plan-apply.yml` |
+| `anchore/syft:v1.10.0` (via `docker run`) + `cosign` binary | `use-cases/advanced/03-supply-chain-release.yml` |
 | `kustomize` release tarball from GitHub | `use-cases/advanced/01-gitops-argocd-release.yml` |
 
 ---

@@ -1,0 +1,117 @@
+# =============================================================================
+# USE CASE : advanced/03-supply-chain-release.yml
+# TIER     : ADVANCED - supply-chain hardened container release.
+# WHAT     : Push a v* tag -> multi-arch (amd64 + arm64) buildx build and
+#            push to the registry -> Trivy scan by digest -> Syft SPDX SBOM ->
+#            cosign sign + attach the SBOM as an attestation -> verify the
+#            signature like a consumer would -> store SBOM + build metadata.
+# REUSE    : copy to `.circleci/config.yml`; adjust the tag filter and the
+#            context keys if your names differ.
+# PREREQUISITES:
+#   - Context `registry` with IMAGE_NAME, REGISTRY_HOST, REGISTRY_USER,
+#     REGISTRY_PASSWORD (same context as common/02).
+#   - Context `release` with COSIGN_PRIVATE_KEY_B64, COSIGN_PUBLIC_KEY_B64
+#     (base64 of cosign.key / cosign.pub from `cosign generate-key-pair`)
+#     and COSIGN_PASSWORD.
+#   - In production prefer keyless (OIDC) signing with CIRCLE_OIDC_TOKEN_V2
+#     - see 07-security/.
+# KEY IDEAS:
+#   - The `machine` executor gives a real Docker daemon for buildx plus
+#     binfmt (QEMU) so the arm64 half of the image builds on an amd64 host.
+#   - The manifest digest comes from buildx metadata and every later step
+#     uses image@sha256:..., so scan, SBOM and signature cover one exact
+#     artifact.
+#   - Trivy and Syft authenticate by mounting the docker login config
+#     read-only; keys are decoded only for the signing step and removed.
+# =============================================================================
+version: 2.1
+
+jobs:
+  release-image:
+    machine:
+      image: ubuntu-2204:current
+    steps:
+      - checkout
+
+      - run:
+          name: Set up QEMU and buildx
+          command: |
+            docker run --privileged --rm tonistiigi/binfmt --install arm64
+            docker buildx create --name multi --use --driver docker-container
+
+      - run:
+          name: Build and push multi-arch image
+          command: |
+            set -euo pipefail
+            echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USER" --password-stdin "$REGISTRY_HOST"
+            docker buildx build \
+              --platform linux/amd64,linux/arm64 \
+              --push \
+              --tag "$IMAGE_NAME:$CIRCLE_TAG" \
+              --metadata-file build-meta.json \
+              .
+            DIGEST="$(sed -n 's/.*"containerimage.digest": *"\([^"]*\)".*/\1/p' build-meta.json)"
+            test -n "$DIGEST" || { echo "digest not found in build-meta.json"; exit 1; }
+            echo "export IMAGE_DIGEST=$DIGEST" >> "$BASH_ENV"
+            echo "Image digest: $DIGEST"
+
+      - run:
+          name: Scan image with Trivy
+          command: |
+            docker run --rm \
+              -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+              aquasec/trivy:0.55.0 image \
+              --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+              "$IMAGE_NAME@$IMAGE_DIGEST"
+
+      - run:
+          name: Generate SPDX SBOM with Syft
+          command: |
+            docker run --rm \
+              -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" \
+              -v "$PWD:/work" \
+              anchore/syft:v1.10.0 "$IMAGE_NAME@$IMAGE_DIGEST" \
+              -o "spdx-json=/work/sbom.spdx.json"
+            ls -l sbom.spdx.json
+
+      - run:
+          name: Install cosign
+          command: |
+            curl -fsSLo cosign "https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64"
+            chmod +x cosign
+            ./cosign version
+
+      - run:
+          name: Sign image and attach SBOM attestation
+          command: |
+            set -euo pipefail
+            echo "$COSIGN_PRIVATE_KEY_B64" | base64 -d > cosign.key
+            echo "$COSIGN_PUBLIC_KEY_B64" | base64 -d > cosign.pub
+            chmod 600 cosign.key
+            REF="$IMAGE_NAME@$IMAGE_DIGEST"
+            ./cosign sign --yes --key cosign.key "$REF"
+            ./cosign attest --yes --key cosign.key \
+              --predicate sbom.spdx.json --type spdxjson "$REF"
+            ./cosign verify --key cosign.pub "$REF"
+            rm -f cosign.key cosign.pub
+
+      - store_artifacts:
+          path: sbom.spdx.json
+          destination: supply-chain
+
+      - store_artifacts:
+          path: build-meta.json
+          destination: supply-chain
+
+workflows:
+  release-image:
+    jobs:
+      - release-image:
+          context:
+            - registry
+            - release
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v\d+\.\d+\.\d+$/
